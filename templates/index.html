@@ -120,6 +120,25 @@
                             <button id="download-selected-btn" class="main-action-button" disabled>Download Selected as ZIP</button>
                         </div>
                     </div>
+                    <div class="history-filters">
+                        <input type="search" id="history-search-input" class="history-filter-input" placeholder="Search filename..." aria-label="Search job history by filename">
+                        <select id="history-status-filter" class="history-filter-select" aria-label="Filter by status">
+                            <option value="">All statuses</option>
+                            <option value="completed">Completed</option>
+                            <option value="processing">Processing</option>
+                            <option value="pending">Pending</option>
+                            <option value="failed">Failed</option>
+                            <option value="cancelled">Cancelled</option>
+                        </select>
+                        <select id="history-task-filter" class="history-filter-select" aria-label="Filter by task">
+                            <option value="">All tasks</option>
+                            <option value="conversion">Conversion</option>
+                            <option value="ocr">OCR</option>
+                            <option value="transcription">Transcription</option>
+                            <option value="tts">Text-to-Speech</option>
+                            <option value="unzip">ZIP Batch</option>
+                        </select>
+                    </div>
                     <div class="table-wrapper">
                         <table id="job-table">
                             <thead>
@@ -136,6 +155,9 @@
                             <tbody id="job-list-body">
                                 </tbody>
                         </table>
+                    </div>
+                    <div id="history-pagination" class="history-pagination" style="display: none;">
+                        <button type="button" id="load-more-jobs-btn" class="main-action-button load-more-button">Load More</button>
                     </div>
                 </section>
             </main>
@@ -222,6 +244,21 @@
             </div>
 
             <button id="dialog-action-cancel" class="dialog-cancel">Cancel</button>
+        </div>
+    </div>
+
+    <div id="preview-dialog" class="dialog-overlay" role="dialog" aria-modal="true" aria-labelledby="preview-dialog-title">
+        <div class="dialog-box preview-dialog-box">
+            <div class="preview-dialog-header">
+                <h2 id="preview-dialog-title">Output Preview</h2>
+                <button type="button" id="preview-close-btn" class="dialog-cancel preview-close-btn" aria-label="Close preview">&times;</button>
+            </div>
+            <p id="preview-dialog-filename" class="preview-dialog-filename"></p>
+            <pre id="preview-dialog-content" class="preview-dialog-content"></pre>
+            <div class="preview-dialog-actions">
+                <button type="button" id="preview-copy-btn" class="main-action-button">Copy</button>
+                <a id="preview-download-link" class="download-button" download style="display: none;"><i class="fa">&#xf019;</i> Download</a>
+            </div>
         </div>
     </div>
     <div id="format-counter" class="format-counter" style="display: none;">

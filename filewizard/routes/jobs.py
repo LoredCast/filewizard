@@ -9,9 +9,10 @@ from pathlib import Path
 from typing import Any, Callable, List, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from filewizard.db import (
@@ -30,7 +31,12 @@ logger = logging.getLogger(__name__)
 FINAL_JOB_STATES = ("completed", "failed", "cancelled")
 MAX_SELECTED_JOBS = 1000
 JOB_HISTORY_LIMIT = 100
+MAX_JOB_HISTORY_LIMIT = 200
 MAX_CHANGED_JOBS = 5000
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 # Formats that are compressed already; they are stored in ZIP downloads as they are.
 PRECOMPRESSED_SUFFIXES = frozenset({
@@ -222,15 +228,22 @@ def build_jobs_router(
 
     @router.get("/jobs", response_model=List[JobSchema])
     def get_all_jobs(
+        response: Response,
         since: Optional[str] = None,
+        offset: int = 0,
+        limit: int = JOB_HISTORY_LIMIT,
+        status: Optional[str] = None,
+        task_type: Optional[str] = None,
+        q: Optional[str] = None,
         db: Session = Depends(get_db),
-        user: dict = Depends(require_user),
+        user: dict = Depends(require_user_or_api),
     ):
         """
-        Without `since`: the user's most recent jobs, each ZIP batch together with all of its sub-jobs
-        (sub-jobs don't count towards the limit, so a big batch can't push its own parent out of the list).
-        With `since` (an ISO timestamp, e.g. the newest updated_at seen so far): only the jobs created or
-        changed at or after that time, which keeps polling cheap.
+        Without `since`: a page of the user's top-level jobs (filtered by optional status,
+        task_type, and case-insensitive filename query `q`), each ZIP batch together with all of
+        its sub-jobs. Sets the `X-Has-More` response header ("true" / "false") for pagination.
+        With `since` (an ISO timestamp, e.g. the newest updated_at seen so far): only the jobs
+        created or changed at or after that time, which keeps polling cheap.
         """
         if since:
             return (
@@ -240,13 +253,34 @@ def build_jobs_router(
                 .limit(MAX_CHANGED_JOBS)
                 .all()
             )
-        jobs = (
-            db.query(Job)
-            .filter(Job.user_id == user["sub"], Job.parent_job_id.is_(None))
-            .order_by(Job.created_at.desc())
-            .limit(JOB_HISTORY_LIMIT)
+        safe_offset = max(0, offset)
+        safe_limit = max(1, min(MAX_JOB_HISTORY_LIMIT, limit))
+
+        query = db.query(Job).filter(Job.user_id == user["sub"], Job.parent_job_id.is_(None))
+        if status and status.strip():
+            query = query.filter(Job.status == status.strip().lower())
+        if task_type and task_type.strip():
+            tt = task_type.strip().lower()
+            if tt == "ocr":
+                query = query.filter(Job.task_type.in_(["ocr", "ocr-image"]))
+            elif tt == "conversion":
+                query = query.filter(Job.task_type.in_(["conversion", "academic_pandoc"]))
+            else:
+                query = query.filter(Job.task_type == tt)
+        if q and q.strip():
+            escaped = _escape_like(q.strip().lower())
+            query = query.filter(func.lower(Job.original_filename).like(f"%{escaped}%", escape="\\"))
+
+        rows = (
+            query.order_by(Job.created_at.desc(), Job.id.desc())
+            .offset(safe_offset)
+            .limit(safe_limit + 1)
             .all()
         )
+        has_more = len(rows) > safe_limit
+        jobs = rows[:safe_limit]
+        response.headers["X-Has-More"] = "true" if has_more else "false"
+
         batch_ids = [job.id for job in jobs if job.task_type == "unzip"]
         for start in range(0, len(batch_ids), 500):
             jobs += (

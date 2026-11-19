@@ -471,7 +471,57 @@ input[type="file"] {
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background-color: var(--surface);
-    margin-bottom: 6em;
+    margin-bottom: 1.5rem;
+}
+
+.history-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
+}
+
+.history-filter-input,
+.history-filter-select {
+    background-color: rgba(255, 255, 255, 0.05);
+    color: var(--text-color);
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    padding: 0.45rem 0.75rem;
+    font-size: 0.9rem;
+    font-family: inherit;
+}
+.history-filter-input {
+    flex: 1 1 220px;
+}
+.history-filter-select {
+    flex: 0 1 170px;
+}
+.history-filter-select option {
+    background-color: var(--surface);
+    color: var(--text-color);
+}
+.history-filter-input:focus,
+.history-filter-select:focus {
+    outline: none;
+    border-color: var(--primary-color);
+}
+
+.history-pagination {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 5rem;
+}
+.load-more-button {
+    width: auto;
+    min-width: 180px;
+    margin-top: 0;
+}
+
+.history-empty-row td {
+    text-align: center;
+    color: var(--muted-text);
+    padding: 1.5rem 0.75rem;
 }
 
 #job-table {
@@ -528,10 +578,15 @@ input[type="file"] {
 
 .action-col {
     text-align: center;
-    width: 120px;
+    width: 150px;
 }
 #job-table td.action-col {
     text-align: center;
+}
+#job-table td.action-col .cell-value {
+    justify-content: center;
+    gap: 0.4rem;
+    overflow: visible;
 }
 
 /* Status Badge */
@@ -635,6 +690,74 @@ input[type="file"] {
     color: #1a0000;
 }
 .cancel-button:hover { background-color: #ff8f8f; }
+
+.preview-button {
+    padding: 0.3rem 0.65rem;
+    border-radius: 5px;
+    font-weight: 600;
+    font-size: 0.85rem;
+    display: inline-block;
+    border: 1px solid var(--border-color);
+    background-color: transparent;
+    color: var(--text-color);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.preview-button:hover {
+    background-color: var(--primary-hover);
+    border-color: var(--primary-hover);
+}
+
+.preview-dialog-box {
+    max-width: 680px;
+    width: 92%;
+    text-align: left;
+}
+.preview-dialog-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 0.35rem;
+}
+.preview-dialog-header h2 {
+    margin: 0;
+}
+.preview-close-btn {
+    font-size: 1.5rem;
+    line-height: 1;
+    padding: 0.15rem 0.45rem;
+}
+.preview-dialog-filename {
+    margin: 0 0 0.75rem 0;
+    font-size: 0.9rem;
+    word-break: break-all;
+}
+.preview-dialog-content {
+    background-color: rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 0.85rem 1rem;
+    max-height: 55vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: Consolas, 'Courier New', Courier, monospace;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    color: var(--text-color);
+    margin: 0 0 1rem 0;
+}
+.preview-dialog-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+.preview-dialog-actions .main-action-button {
+    width: auto;
+    margin-top: 0;
+    min-width: 100px;
+}
 
 /* --- Dark theme for Choices.js --- */
 .choices {

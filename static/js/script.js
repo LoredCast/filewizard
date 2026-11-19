@@ -63,6 +63,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const deleteSelectedBtn = document.getElementById('delete-selected-btn');
     const selectAllJobsCheckbox = document.getElementById('select-all-jobs');
     const jobListBody = document.getElementById('job-list-body');
+    const historySearchInput = document.getElementById('history-search-input');
+    const historyStatusFilter = document.getElementById('history-status-filter');
+    const historyTaskFilter = document.getElementById('history-task-filter');
+    const historyPagination = document.getElementById('history-pagination');
+    const loadMoreJobsBtn = document.getElementById('load-more-jobs-btn');
+
+    // Preview dialog elements
+    const previewDialog = document.getElementById('preview-dialog');
+    const previewDialogFilename = document.getElementById('preview-dialog-filename');
+    const previewDialogContent = document.getElementById('preview-dialog-content');
+    const previewCopyBtn = document.getElementById('preview-copy-btn');
+    const previewDownloadLink = document.getElementById('preview-download-link');
+    const previewCloseBtn = document.getElementById('preview-close-btn');
 
     // Drag and Drop Elements
     const dragOverlay = document.getElementById('drag-overlay');
@@ -110,12 +123,45 @@ document.addEventListener('DOMContentLoaded', () => {
     let sessionExpired = false;
 
     // Job history: id -> { job, signature } of every rendered job.
+    const HISTORY_PAGE_SIZE = 50;
+    const PREFS_STORAGE_KEY = 'filewizard.prefs.v1';
+    const TRIVIAL_PREVIEWS = new Set([
+        'Successfully converted file.',
+        'Successfully generated audio.',
+        'Successfully created academic PDF.',
+    ]);
     const renderedJobs = new Map();
     let newestUpdateMs = null; // newest updated_at seen, the cursor for incremental polling
+    let historyOffset = 0;
+    let historyHasMore = false;
+    let historyLoadingMore = false;
+    let historyFilters = { q: '', status: '', task_type: '' };
+    let filterDebounceTimer = null;
     let pollTimer = null;
     let pollInFlight = false;
     let pollDelay = POLL_MIN_MS;
     let pollErrors = 0;
+
+    // --- Saved UI Preferences (localStorage) ---
+    function loadPrefs() {
+        try {
+            const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+            if (!raw) return {};
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function savePrefs(patch) {
+        try {
+            const next = { ...loadPrefs(), ...patch };
+            window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+        } catch (e) {
+            // Ignore storage quota or private-mode restrictions
+        }
+    }
 
     // Uploads: waiting entries and the number currently transferring.
     const uploadQueue = [];
@@ -217,6 +263,68 @@ document.addEventListener('DOMContentLoaded', () => {
         schedulePoll(delay);
     }
 
+    function hasActiveHistoryFilters() {
+        return Boolean(historyFilters.q || historyFilters.status || historyFilters.task_type);
+    }
+
+    function jobMatchesFilters(job) {
+        if (!hasActiveHistoryFilters()) return true;
+        if (job.parent_job_id) {
+            // Sub-jobs belong to their parent batch row; only render if the parent is shown.
+            return renderedJobs.has(job.parent_job_id);
+        }
+        if (historyFilters.status && job.status !== historyFilters.status) return false;
+        if (historyFilters.task_type) {
+            const tt = historyFilters.task_type;
+            if (tt === 'ocr' && job.task_type !== 'ocr' && job.task_type !== 'ocr-image') return false;
+            else if (tt === 'conversion' && job.task_type !== 'conversion' && job.task_type !== 'academic_pandoc') return false;
+            else if (tt !== 'ocr' && tt !== 'conversion' && job.task_type !== tt) return false;
+        }
+        if (historyFilters.q) {
+            const hay = String(job.original_filename || '').toLowerCase();
+            if (!hay.includes(historyFilters.q.toLowerCase())) return false;
+        }
+        return true;
+    }
+
+    function buildJobsUrl({ offset = 0, limit = HISTORY_PAGE_SIZE } = {}) {
+        const params = new URLSearchParams();
+        params.set('offset', String(offset));
+        params.set('limit', String(limit));
+        if (historyFilters.status) params.set('status', historyFilters.status);
+        if (historyFilters.task_type) params.set('task_type', historyFilters.task_type);
+        if (historyFilters.q) params.set('q', historyFilters.q);
+        return `/jobs?${params.toString()}`;
+    }
+
+    function updatePaginationControls() {
+        if (!historyPagination || !loadMoreJobsBtn) return;
+        historyPagination.style.display = historyHasMore ? 'flex' : 'none';
+        loadMoreJobsBtn.disabled = historyLoadingMore;
+        loadMoreJobsBtn.textContent = historyLoadingMore ? 'Loading…' : 'Load More';
+    }
+
+    function syncEmptyHistoryRow() {
+        const existing = document.getElementById('jobs-empty-row');
+        const hasVisibleRows = renderedJobs.size > 0 || jobListBody.querySelector('.upload-row');
+        if (hasVisibleRows) {
+            if (existing) existing.remove();
+            return;
+        }
+        if (hasActiveHistoryFilters() && !existing) {
+            const tr = document.createElement('tr');
+            tr.id = 'jobs-empty-row';
+            tr.className = 'history-empty-row';
+            const td = document.createElement('td');
+            td.colSpan = 7;
+            td.textContent = 'No matching jobs found.';
+            tr.appendChild(td);
+            jobListBody.appendChild(tr);
+        } else if (!hasActiveHistoryFilters() && existing) {
+            existing.remove();
+        }
+    }
+
     async function pollForJobUpdates() {
         pollTimer = null;
         if (pollInFlight) return;
@@ -224,11 +332,13 @@ document.addEventListener('DOMContentLoaded', () => {
         let changed = 0;
         try {
             const url = newestUpdateMs === null
-                ? '/jobs'
+                ? buildJobsUrl({ offset: 0, limit: HISTORY_PAGE_SIZE })
                 : `/jobs?since=${encodeURIComponent(new Date(newestUpdateMs - POLL_OVERLAP_MS).toISOString())}`;
             const response = await authFetch(url);
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            changed = renderJobs(await response.json());
+            const updates = await response.json();
+            const filtered = updates.filter(job => renderedJobs.has(job.id) || jobMatchesFilters(job));
+            changed = renderJobs(filtered);
             pollErrors = 0;
         } catch (error) {
             if (error.message === 'Session expired') {
@@ -270,8 +380,14 @@ document.addEventListener('DOMContentLoaded', () => {
         return text;
     }
 
+    function hasUsefulPreview(job) {
+        if (!job || job.status !== 'completed' || typeof job.result_preview !== 'string') return false;
+        const text = job.result_preview.trim();
+        return text.length > 0 && !TRIVIAL_PREVIEWS.has(text);
+    }
+
     function jobSignature(job) {
-        return [job.status, job.progress, job.updated_at, job.error_message, job.output_filesize, job.processed_filepath].join('|');
+        return [job.status, job.progress, job.updated_at, job.error_message, job.output_filesize, job.processed_filepath, job.result_preview].join('|');
     }
 
     function taskTypeLabel(job) {
@@ -306,12 +422,16 @@ document.addEventListener('DOMContentLoaded', () => {
             return `<button class="cancel-button" data-job-id="${jobId}" title="Cancel"><i class="fa">&#xf00d;</i></button>`;
         }
         if (job.status === 'completed') {
+            const previewBtn = hasUsefulPreview(job)
+                ? `<button type="button" class="preview-button" data-preview-job-id="${jobId}" title="Preview output"><i class="fa">&#xf06e;</i></button>`
+                : '';
             if (job.task_type === 'unzip') {
-                return `<a href="${escapeHtml(apiUrl('/download/zip-batch') + '/' + encodeURIComponent(job.id))}" class="download-button" download><i class="fa">&#xf019;</i> Batch</a>`;
+                return `${previewBtn}<a href="${escapeHtml(apiUrl('/download/zip-batch') + '/' + encodeURIComponent(job.id))}" class="download-button" download><i class="fa">&#xf019;</i> Batch</a>`;
             }
             if (job.processed_filepath) {
-                return `<a href="${escapeHtml(apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job)))}" class="download-button" download><i class="fa">&#xf019;</i></a>`;
+                return `${previewBtn}<a href="${escapeHtml(apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job)))}" class="download-button" download><i class="fa">&#xf019;</i></a>`;
             }
+            if (previewBtn) return previewBtn;
         } else if (job.status === 'failed') {
             const errorTitle = job.error_message ? ` title="${escapeHtml(job.error_message)}"` : '';
             return `<span class="error-text"${errorTitle}>Error</span>`;
@@ -376,7 +496,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return row.querySelector(`td[data-label="${label}"] .cell-value`);
     }
 
-    function createJobRows(job) {
+    function createJobRows(job, append = false) {
         const row = document.createElement('tr');
         row.id = `job-${job.id}`;
         if (job.parent_job_id) {
@@ -416,6 +536,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             anchor.after(row, detailsRow);
             if (parentRow.classList.contains('sub-jobs-visible')) row.classList.add('is-visible');
+        } else if (append) {
+            jobListBody.append(row, detailsRow);
         } else {
             jobListBody.prepend(row, detailsRow);
         }
@@ -454,7 +576,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Renders a job, creating or updating its rows. Returns true if anything changed.
-    function renderJobRow(job) {
+    function renderJobRow(job, append = false) {
         if (!job || !job.id) return false;
         const updatedMs = Date.parse(job.updated_at);
         if (!Number.isNaN(updatedMs) && (newestUpdateMs === null || updatedMs > newestUpdateMs)) newestUpdateMs = updatedMs;
@@ -466,27 +588,64 @@ document.addEventListener('DOMContentLoaded', () => {
             if (known.signature === signature) return false;
             updateJobRows(row, job, known.job);
         } else {
-            createJobRows(job);
+            createJobRows(job, append);
         }
         renderedJobs.set(job.id, { job, signature });
         return true;
     }
 
-    // Renders a list of jobs (oldest first, so batches exist before their sub-jobs). Returns the number changed.
-    function renderJobs(jobs) {
-        const sorted = [...jobs].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-        let changed = 0;
-        for (const job of sorted) {
-            if (renderJobRow(job)) changed++;
+    // Renders a list of jobs. When append=false, oldest first so prepending puts newest on top;
+    // when append=true (Load More), parents are appended newest-first below existing rows, then sub-jobs attach.
+    function renderJobs(jobs, { append = false } = {}) {
+        let ordered;
+        if (append) {
+            const parents = jobs.filter(j => !j.parent_job_id).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+            const children = jobs.filter(j => j.parent_job_id).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+            ordered = [...parents, ...children];
+        } else {
+            ordered = [...jobs].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
         }
+        let changed = 0;
+        for (const job of ordered) {
+            if (renderJobRow(job, append)) changed++;
+        }
+        syncEmptyHistoryRow();
         if (changed) handleSelectionChange();
         return changed;
     }
 
+    function openPreviewModal(jobId) {
+        const entry = renderedJobs.get(jobId);
+        if (!entry || !previewDialog || !previewDialogContent) return;
+        const job = entry.job;
+        if (previewDialogFilename) previewDialogFilename.textContent = job.original_filename || job.id;
+        previewDialogContent.textContent = job.result_preview || '';
+        if (previewDownloadLink) {
+            if (job.task_type === 'unzip') {
+                previewDownloadLink.href = apiUrl('/download/zip-batch') + '/' + encodeURIComponent(job.id);
+                previewDownloadLink.style.display = 'inline-block';
+            } else if (job.processed_filepath) {
+                previewDownloadLink.href = apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job));
+                previewDownloadLink.style.display = 'inline-block';
+            } else {
+                previewDownloadLink.style.display = 'none';
+            }
+        }
+        if (previewCopyBtn) previewCopyBtn.textContent = 'Copy';
+        previewDialog.classList.add('visible');
+    }
+
+    function closePreviewModal() {
+        if (previewDialog) previewDialog.classList.remove('visible');
+    }
+
     function removeJobRows(jobId) {
+        const known = renderedJobs.get(jobId);
+        if (known && !known.job.parent_job_id) historyOffset = Math.max(0, historyOffset - 1);
         document.getElementById(`job-${jobId}`)?.remove();
         document.getElementById(`job-${jobId}-details`)?.remove();
         renderedJobs.delete(jobId);
+        syncEmptyHistoryRow();
     }
 
     // --- Uploads ---
@@ -523,6 +682,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <td data-label="Status"><span class="cell-value status-cell-value"><span class="job-status-badge status-${status}">${status}</span></span></td>
             <td data-label="Action" class="action-col"><span class="cell-value"><button class="cancel-button" data-upload-id="${row.id}" title="Cancel upload"><i class="fa">&#xf00d;</i></button></span></td>
         `;
+        document.getElementById('jobs-empty-row')?.remove();
         jobListBody.prepend(row);
         return row;
     }
@@ -591,7 +751,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!finalizeResponse.ok) throw new Error(await errorDetail(finalizeResponse, 'Finalization failed'));
             const job = await finalizeResponse.json();
             row.remove();
-            renderJobRow(job);
+            if (jobMatchesFilters(job)) {
+                if (!job.parent_job_id && !renderedJobs.has(job.id)) historyOffset++;
+                renderJobRow(job);
+            }
+            syncEmptyHistoryRow();
             handleSelectionChange();
             requestPoll();
         } catch (error) {
@@ -657,12 +821,19 @@ document.addEventListener('DOMContentLoaded', () => {
             options.model_size = transcriptionChoices.getValue(true);
             options.language = whisperLanguageChoices ? whisperLanguageChoices.getValue(true) : (mainWhisperLanguageSelect ? mainWhisperLanguageSelect.value : '');
             options.generate_timestamps = document.getElementById('main-timestamps-checkbox').checked;
+            savePrefs({
+                whisperModel: options.model_size,
+                whisperLanguage: options.language,
+                whisperTimestamps: options.generate_timestamps,
+            });
         } else if (taskType === 'tts') {
             const selectedModel = ttsChoices.getValue(true);
             if (!selectedModel) return alert('Please select a voice model.');
             options.model_name = selectedModel;
+            savePrefs({ ttsVoice: selectedModel });
         } else if (taskType === 'ocr') {
             options.ocr_language = selectedOcrLanguage();
+            savePrefs({ ocrLanguages: options.ocr_language ? options.ocr_language.split('+') : [] });
         }
         return options;
     }
@@ -837,7 +1008,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const defaults = String(data.default || 'eng').split('+').filter(Boolean);
             ocrLanguagesCache = data.languages || [];
             ocrDefaultLanguages = defaults;
-            const choices = ocrLanguagesCache.map(lang => ({ value: lang, label: lang, selected: defaults.includes(lang) }));
+            const saved = loadPrefs().ocrLanguages;
+            const validSaved = Array.isArray(saved) ? saved.filter(l => ocrLanguagesCache.includes(l)) : [];
+            const selected = validSaved.length > 0 ? validSaved : defaults;
+            const choices = ocrLanguagesCache.map(lang => ({ value: lang, label: lang, selected: selected.includes(lang) }));
             if (ocrLanguageChoices) ocrLanguageChoices.setChoices(choices, 'value', 'label', true);
         } catch (error) {
             console.error("Couldn't load OCR languages:", error);
@@ -870,7 +1044,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 return acc;
             }, {});
             ttsModelsCache = Object.values(groups).sort((a, b) => a.label.localeCompare(b.label));
-            if (ttsChoices) ttsChoices.setChoices(ttsModelsCache, 'value', 'label', true);
+            if (ttsChoices) {
+                ttsChoices.setChoices(ttsModelsCache, 'value', 'label', true);
+                const savedVoice = loadPrefs().ttsVoice;
+                if (savedVoice && voicesArray.some(v => v.id === savedVoice)) {
+                    ttsChoices.setChoiceByValue(savedVoice);
+                }
+            }
         } catch (error) {
             console.error("Couldn't load TTS voices:", error);
             if (error.message !== 'Session expired') setTtsPlaceholder('Error loading voices');
@@ -878,12 +1058,32 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function initializeSelectors() {
+        const prefs = loadPrefs();
         conversionChoices = new Choices(mainOutputFormatSelect, { searchEnabled: true, itemSelectText: 'Select', shouldSort: false, placeholder: true, placeholderValue: 'Select a format...' });
         conversionChoices.setChoices(allFormatChoices(), 'value', 'label', true);
 
+        if (prefs.whisperModel && Array.from(mainModelSizeSelect.options).some(o => o.value === prefs.whisperModel)) {
+            mainModelSizeSelect.value = prefs.whisperModel;
+        }
         transcriptionChoices = new Choices(mainModelSizeSelect, { searchEnabled: false, shouldSort: false, itemSelectText: '' });
+        if (prefs.whisperModel && Array.from(mainModelSizeSelect.options).some(o => o.value === prefs.whisperModel)) {
+            transcriptionChoices.setChoiceByValue(prefs.whisperModel);
+        }
+
         if (mainWhisperLanguageSelect) {
+            const savedLang = typeof prefs.whisperLanguage === 'string' ? prefs.whisperLanguage : '';
+            if (Array.from(mainWhisperLanguageSelect.options).some(o => o.value === savedLang)) {
+                mainWhisperLanguageSelect.value = savedLang;
+            }
             whisperLanguageChoices = new Choices(mainWhisperLanguageSelect, { searchEnabled: true, shouldSort: false, itemSelectText: '' });
+            if (Array.from(mainWhisperLanguageSelect.options).some(o => o.value === savedLang)) {
+                whisperLanguageChoices.setChoiceByValue(savedLang);
+            }
+        }
+
+        const mainTsCheckbox = document.getElementById('main-timestamps-checkbox');
+        if (mainTsCheckbox && typeof prefs.whisperTimestamps === 'boolean') {
+            mainTsCheckbox.checked = prefs.whisperTimestamps;
         }
 
         ttsChoices = new Choices(mainTtsModelSelect, { searchEnabled: true, itemSelectText: 'Select', shouldSort: false, placeholder: true, placeholderValue: 'Select voice...' });
@@ -1019,13 +1219,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function loadInitialJobs(attempt = 1) {
         try {
-            const response = await authFetch('/jobs');
+            historyOffset = 0;
+            const response = await authFetch(buildJobsUrl({ offset: 0, limit: HISTORY_PAGE_SIZE }));
             if (!response.ok) throw new Error('Failed to fetch jobs.');
             const jobs = await response.json();
+            historyHasMore = response.headers.get('X-Has-More') === 'true';
+            historyOffset = jobs.filter(j => !j.parent_job_id).length;
             jobListBody.querySelectorAll('tr:not(.upload-row)').forEach(row => row.remove());
             renderedJobs.clear();
             pollErrors = 0;
             renderJobs(jobs);
+            updatePaginationControls();
             handleSelectionChange();
             requestPoll();
         } catch (error) {
@@ -1038,6 +1242,36 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             setTimeout(() => loadInitialJobs(attempt + 1), Math.min(POLL_ERROR_MAX_MS, 2000 * attempt));
         }
+    }
+
+    async function loadMoreJobs() {
+        if (historyLoadingMore || !historyHasMore) return;
+        historyLoadingMore = true;
+        updatePaginationControls();
+        try {
+            const response = await authFetch(buildJobsUrl({ offset: historyOffset, limit: HISTORY_PAGE_SIZE }));
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const jobs = await response.json();
+            historyHasMore = response.headers.get('X-Has-More') === 'true';
+            historyOffset += jobs.filter(j => !j.parent_job_id).length;
+            renderJobs(jobs, { append: true });
+            handleSelectionChange();
+        } catch (error) {
+            console.error("Couldn't load more jobs:", error);
+            if (error.message !== 'Session expired') alert('Could not load older jobs. Please try again.');
+        } finally {
+            historyLoadingMore = false;
+            updatePaginationControls();
+        }
+    }
+
+    function applyHistoryFilters() {
+        historyFilters = {
+            q: (historySearchInput?.value || '').trim(),
+            status: historyStatusFilter?.value || '',
+            task_type: historyTaskFilter?.value || '',
+        };
+        loadInitialJobs();
     }
 
     function toggleSubJobs(parentRow) {
@@ -1092,6 +1326,12 @@ document.addEventListener('DOMContentLoaded', () => {
         jobListBody.addEventListener('change', e => e.target.classList.contains('job-checkbox') && handleSelectionChange());
         jobListBody.addEventListener('click', e => {
             const button = e.target.closest('button');
+            if (button && button.classList.contains('preview-button')) {
+                e.preventDefault();
+                if (button.dataset.previewJobId) openPreviewModal(button.dataset.previewJobId);
+                return;
+            }
+
             if (button && button.classList.contains('cancel-button')) {
                 e.preventDefault();
                 if (button.dataset.jobId) handleCancelJob(button.dataset.jobId);
@@ -1130,8 +1370,66 @@ document.addEventListener('DOMContentLoaded', () => {
         if (dialogStartTranscriptionBtn) dialogStartTranscriptionBtn.addEventListener('click', () => handleDialogAction('transcription'));
         dialogStartTtsBtn.addEventListener('click', () => handleDialogAction('tts'));
         dialogCancelBtn.addEventListener('click', closeActionDialog);
+        if (previewCloseBtn) previewCloseBtn.addEventListener('click', closePreviewModal);
+        if (previewDialog) {
+            previewDialog.addEventListener('click', e => {
+                if (e.target === previewDialog) closePreviewModal();
+            });
+        }
+        if (previewCopyBtn && previewDialogContent) {
+            previewCopyBtn.addEventListener('click', async () => {
+                const text = previewDialogContent.textContent || '';
+                if (!text) return;
+                try {
+                    await navigator.clipboard.writeText(text);
+                    previewCopyBtn.textContent = 'Copied!';
+                    setTimeout(() => { previewCopyBtn.textContent = 'Copy'; }, 2000);
+                } catch (e) {
+                    const sel = window.getSelection();
+                    const range = document.createRange();
+                    range.selectNodeContents(previewDialogContent);
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    previewCopyBtn.textContent = 'Selected';
+                    setTimeout(() => { previewCopyBtn.textContent = 'Copy'; }, 2000);
+                }
+            });
+        }
+        if (historySearchInput) {
+            historySearchInput.addEventListener('input', () => {
+                clearTimeout(filterDebounceTimer);
+                filterDebounceTimer = setTimeout(applyHistoryFilters, 250);
+            });
+        }
+        if (historyStatusFilter) historyStatusFilter.addEventListener('change', applyHistoryFilters);
+        if (historyTaskFilter) historyTaskFilter.addEventListener('change', applyHistoryFilters);
+        if (loadMoreJobsBtn) loadMoreJobsBtn.addEventListener('click', loadMoreJobs);
+
+        // Save user preferences as options change
+        mainModelSizeSelect.addEventListener('change', () => savePrefs({ whisperModel: mainModelSizeSelect.value }));
+        if (mainWhisperLanguageSelect) {
+            mainWhisperLanguageSelect.addEventListener('change', () => savePrefs({ whisperLanguage: mainWhisperLanguageSelect.value }));
+        }
+        const mainTsCheckbox = document.getElementById('main-timestamps-checkbox');
+        if (mainTsCheckbox) {
+            mainTsCheckbox.addEventListener('change', () => savePrefs({ whisperTimestamps: mainTsCheckbox.checked }));
+        }
+        if (mainOcrLanguageSelect) {
+            mainOcrLanguageSelect.addEventListener('change', () => {
+                const spec = selectedOcrLanguage();
+                savePrefs({ ocrLanguages: spec ? spec.split('+') : [] });
+            });
+        }
+        mainTtsModelSelect.addEventListener('change', () => {
+            const voice = ttsChoices ? ttsChoices.getValue(true) : mainTtsModelSelect.value;
+            if (voice) savePrefs({ ttsVoice: voice });
+        });
+
         document.addEventListener('keydown', e => {
-            if (e.key === 'Escape' && actionDialog.classList.contains('visible')) closeActionDialog();
+            if (e.key === 'Escape') {
+                if (previewDialog && previewDialog.classList.contains('visible')) closePreviewModal();
+                else if (actionDialog.classList.contains('visible')) closeActionDialog();
+            }
         });
 
         // Initialize UI
