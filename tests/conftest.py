@@ -51,6 +51,7 @@ class MockOIDCProvider:
         reject_pkce: bool = False,
         public_client: bool = False,
         expose_userinfo: bool = True,
+        pkce_methods: list[str] | None = None,
         extra_id_token_claims: dict | None = None,
         userinfo_payload: dict | None = None,
     ):
@@ -59,6 +60,7 @@ class MockOIDCProvider:
         self.reject_pkce = reject_pkce
         self.public_client = public_client
         self.expose_userinfo = expose_userinfo
+        self.pkce_methods = ["S256"] if pkce_methods is None else pkce_methods
         self.extra_id_token_claims = extra_id_token_claims or {}
         self.client_id = "filewiz-test"
         self.client_secret = "" if public_client else "super-secret-value"
@@ -115,7 +117,7 @@ class MockOIDCProvider:
                     "token_endpoint": f"{self.issuer}/token",
                     "jwks_uri": f"{self.issuer}/jwks",
                     "end_session_endpoint": f"{self.issuer}/logout",
-                    "code_challenge_methods_supported": ["S256"],
+                    "code_challenge_methods_supported": self.pkce_methods,
                     "id_token_signing_alg_values_supported": ["RS256"],
                 }
                 if self.expose_userinfo:

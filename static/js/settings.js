@@ -6,6 +6,49 @@ document.addEventListener('DOMContentLoaded', () => {
     const deleteFilesBtn = document.getElementById('delete-files-btn');
 
     // --- Save Settings --- (the form is only rendered for administrators)
+    const testOidcBtn = document.getElementById('test-oidc-btn');
+    const oidcTestResult = document.getElementById('oidc-test-result');
+    const authMetadataUrlInput = document.getElementById('auth-metadata-url');
+
+    if (testOidcBtn && oidcTestResult) {
+        testOidcBtn.addEventListener('click', async () => {
+            const metadataUrl = (authMetadataUrlInput?.value || '').trim();
+            oidcTestResult.textContent = 'Testing OIDC discovery URL...';
+            oidcTestResult.classList.remove('success', 'error', 'warning');
+            testOidcBtn.disabled = true;
+            try {
+                const response = await fetch('/settings/test-oidc', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ oidc_server_metadata_url: metadataUrl }),
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    throw new Error(data.detail || `Server returned HTTP ${response.status}.`);
+                }
+                if (!data.ok) {
+                    oidcTestResult.textContent = data.error || 'OIDC discovery check failed.';
+                    oidcTestResult.classList.add('error');
+                    return;
+                }
+                const pkceNote = data.pkce_s256_supported
+                    ? 'PKCE S256 supported'
+                    : 'PKCE S256 not advertised (verify provider supports PKCE or disable PKCE below)';
+                const extras = [
+                    data.userinfo_endpoint ? 'userinfo' : 'id_token-only',
+                    data.end_session_endpoint ? 'RP logout' : 'local logout only',
+                ].join(', ');
+                oidcTestResult.textContent = `Connected to ${data.issuer} — ${pkceNote} (${extras}).`;
+                oidcTestResult.classList.add(data.pkce_s256_supported ? 'success' : 'warning');
+            } catch (error) {
+                oidcTestResult.textContent = `Error: ${error.message}`;
+                oidcTestResult.classList.add('error');
+            } finally {
+                testOidcBtn.disabled = false;
+            }
+        });
+    }
+
     if (settingsForm) settingsForm.addEventListener('submit', async (event) => {
         event.preventDefault();
         saveStatus.textContent = 'Saving...';

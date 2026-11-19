@@ -155,6 +155,27 @@
     color: var(--error-color);
 }
 
+.oidc-test-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-top: 0.65rem;
+}
+.oidc-test-result {
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+.oidc-test-result.success {
+    color: var(--success-color);
+}
+.oidc-test-result.warning {
+    color: var(--warning-color, #f0b429);
+}
+.oidc-test-result.error {
+    color: var(--error-color);
+}
+
 .divider {
     border: none;
     height: 1px;

@@ -3,13 +3,15 @@
 import copy
 import logging
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlparse
 
+import httpx
 import yaml
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from filewizard.auth import oidc_pkce_enabled
+from filewizard.auth import PLACEHOLDER_OIDC_URLS, oidc_pkce_enabled
 from filewizard.settings import (
     SECRET_SETTINGS,
     deep_merge,
@@ -153,5 +155,73 @@ def build_settings_router(
             if tmp_path.exists():
                 tmp_path.unlink()
             raise HTTPException(status_code=500, detail=f"Could not save settings.yml: {e}")
+
+    @router.post("/settings/test-oidc")
+    async def test_oidc_connection(
+        payload: Optional[Dict[str, Any]] = Body(default=None),
+        admin: bool = Depends(require_admin),
+    ):
+        """Fetches an OIDC discovery document and reports endpoints and PKCE S256 support."""
+        raw_url = ""
+        if isinstance(payload, dict) and "oidc_server_metadata_url" in payload:
+            raw_url = str(payload.get("oidc_server_metadata_url") or "").strip()
+        if not raw_url:
+            raw_url = str(get_app_config().get("auth_settings", {}).get("oidc_server_metadata_url") or "").strip()
+        if not raw_url:
+            raise HTTPException(status_code=400, detail="Server Metadata URL is required.")
+        if raw_url in PLACEHOLDER_OIDC_URLS:
+            raise HTTPException(
+                status_code=400,
+                detail="Replace the example placeholder URL with your identity provider's discovery URL.",
+            )
+        parsed = urlparse(raw_url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise HTTPException(status_code=400, detail="Server Metadata URL must be a valid http(s) URL.")
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+                response = await client.get(raw_url, headers={"Accept": "application/json"})
+        except httpx.RequestError as exc:
+            return JSONResponse({"ok": False, "error": f"Could not reach OIDC metadata URL: {exc}"})
+
+        if response.status_code != 200:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": f"OIDC metadata URL returned HTTP {response.status_code}.",
+                }
+            )
+
+        try:
+            doc = response.json()
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "OIDC metadata URL did not return valid JSON."})
+
+        if not isinstance(doc, dict):
+            return JSONResponse({"ok": False, "error": "OIDC metadata response must be a JSON object."})
+
+        missing = [k for k in ("issuer", "authorization_endpoint", "token_endpoint") if not doc.get(k)]
+        if missing:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": f"Discovery document is missing required field(s): {', '.join(missing)}.",
+                }
+            )
+
+        methods = doc.get("code_challenge_methods_supported")
+        methods_list = [str(m) for m in methods] if isinstance(methods, list) else []
+        return JSONResponse(
+            {
+                "ok": True,
+                "issuer": str(doc.get("issuer")),
+                "authorization_endpoint": str(doc.get("authorization_endpoint")),
+                "token_endpoint": str(doc.get("token_endpoint")),
+                "userinfo_endpoint": doc.get("userinfo_endpoint") or None,
+                "end_session_endpoint": doc.get("end_session_endpoint") or None,
+                "code_challenge_methods_supported": methods_list,
+                "pkce_s256_supported": "S256" in methods_list,
+            }
+        )
 
     return router

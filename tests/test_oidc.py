@@ -375,3 +375,86 @@ def test_auth_helper_unit_edge_cases():
     compact = compact_session_user({"sub": "1", "preferred_username": "alice", "groups": ["a", "b"]})
     assert compact == {"sub": "1", "name": "alice"}
     assert fit_session_id_token(compact, "x" * 3000) is None
+
+
+def test_settings_test_oidc_endpoint(load_app, patch_oidc_transport):
+    app_main, settings_file = load_app(local_only=False)
+    provider = MockOIDCProvider(require_pkce=True, pkce_methods=["S256"])
+    patch_oidc_transport(provider)
+
+    settings_file.write_text(
+        yaml.safe_dump(
+            {
+                "auth_settings": {
+                    "oidc_client_id": provider.client_id,
+                    "oidc_client_secret": provider.client_secret,
+                    "oidc_server_metadata_url": provider.metadata_url,
+                    "admin_users": ["admin@example.com"],
+                }
+            }
+        ),
+        encoding="utf8",
+    )
+
+    # Non-admin user gets 403
+    with TestClient(app_main.app, base_url="http://testserver") as non_admin:
+        provider.userinfo_payload = {"sub": "u-regular", "email": "user@example.com", "email_verified": True, "name": "User"}
+        login = non_admin.get("/login", follow_redirects=False)
+        code, state = provider.issue_code_from_authorize_url(login.headers["location"])
+        assert non_admin.get(f"/auth?code={code}&state={state}", follow_redirects=False).status_code == 307
+        forbidden = non_admin.post(
+            "/settings/test-oidc",
+            json={"oidc_server_metadata_url": provider.metadata_url},
+            headers={"Origin": "http://testserver"},
+        )
+        assert forbidden.status_code == 403
+
+    # Admin tests valid provider (S256 supported), provider without S256, invalid URL, and 404 URL
+    with TestClient(app_main.app, base_url="http://testserver") as admin:
+        provider.userinfo_payload = {"sub": "u-admin", "email": "admin@example.com", "email_verified": True, "name": "Admin"}
+        login = admin.get("/login", follow_redirects=False)
+        code, state = provider.issue_code_from_authorize_url(login.headers["location"])
+        assert admin.get(f"/auth?code={code}&state={state}", follow_redirects=False).status_code == 307
+
+        # Uses saved metadata URL when body omits it
+        ok_resp = admin.post("/settings/test-oidc", json={}, headers={"Origin": "http://testserver"})
+        assert ok_resp.status_code == 200
+        body = ok_resp.json()
+        assert body["ok"] is True
+        assert body["issuer"] == provider.issuer
+        assert body["pkce_s256_supported"] is True
+        assert body["userinfo_endpoint"] == f"{provider.issuer}/userinfo"
+        assert body["end_session_endpoint"] == f"{provider.issuer}/logout"
+
+        # Provider without S256 advertised
+        provider.pkce_methods = []
+        no_pkce = admin.post(
+            "/settings/test-oidc",
+            json={"oidc_server_metadata_url": provider.metadata_url},
+            headers={"Origin": "http://testserver"},
+        )
+        assert no_pkce.status_code == 200
+        assert no_pkce.json()["ok"] is True
+        assert no_pkce.json()["pkce_s256_supported"] is False
+
+        # Rejects non-http(s) and placeholder URLs with 400
+        assert admin.post(
+            "/settings/test-oidc",
+            json={"oidc_server_metadata_url": "file:///etc/passwd"},
+            headers={"Origin": "http://testserver"},
+        ).status_code == 400
+        assert admin.post(
+            "/settings/test-oidc",
+            json={"oidc_server_metadata_url": "https://accounts.example.com/oidc/.well-known/openid-configuration"},
+            headers={"Origin": "http://testserver"},
+        ).status_code == 400
+
+        # Non-200 discovery URL returns {ok: false, error: ...}
+        not_found = admin.post(
+            "/settings/test-oidc",
+            json={"oidc_server_metadata_url": f"{provider.issuer}/missing"},
+            headers={"Origin": "http://testserver"},
+        )
+        assert not_found.status_code == 200
+        assert not_found.json()["ok"] is False
+        assert "404" in not_found.json()["error"]

@@ -113,6 +113,10 @@
                     <div class="form-control">
                         <label for="auth-metadata-url">Server Metadata URL</label>
                         <input type="text" id="auth-metadata-url" name="auth_settings.oidc_server_metadata_url" value="{{ config.auth_settings.get('oidc_server_metadata_url', '') }}" class="form-input" placeholder="https://your-auth-server/.well-known/openid-configuration">
+                        <div class="oidc-test-row">
+                            <button type="button" id="test-oidc-btn" class="button-secondary">Test OIDC Connection</button>
+                            <div id="oidc-test-result" class="oidc-test-result" aria-live="polite"></div>
+                        </div>
                     </div>
                     <div class="form-control checkbox-group">
                         <input type="checkbox" id="auth-oidc-pkce" name="auth_settings.oidc_pkce" {% if config.auth_settings.get('oidc_pkce', True) %}checked{% endif %}>
