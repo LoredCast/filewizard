@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0
+
+### New Features
+- **Scoped revocable API keys:** signed-in users can create and revoke personal `fw_...` API keys on `/settings` for headless automation (n8n, curl, scripts) without managing short-lived OIDC access tokens. Keys are stored as SHA-256 hashes only, work via `Authorization: Bearer fw_...` or `X-API-Key: fw_...`, respect `allowed_users` / `allowed_domains` immediately, and require an interactive browser session to manage.
+- **Test OIDC Connection:** administrators can test an OIDC discovery metadata URL directly from `/settings` before saving, verifying required endpoints, `userinfo`/`end_session` availability, and PKCE `S256` support.
+- **Whisper language selection & full drop-dialog parity:** pin a transcription language (ISO 639-1/2 code, or leave on *Auto-detect*) in the UI and API (`language`), and pick OCR languages or Whisper model/language/timestamps directly inside the drag-and-drop action dialog.
+- **Job history search, pagination & output previews:** search history by filename, filter by status or task type, load older pages with **Load More** (`offset`, `limit`, `X-Has-More` on `GET /jobs`), preview extracted OCR/transcription text in a modal with one-click **Copy**, and automatically remember your last-used OCR, Whisper, and TTS options in `localStorage`.
+
+### Security & Reliability
+- **Stricter webhook & callback hardening:** callback allowlist matching now enforces scheme, exact host/port, and path-boundary prefixes (preventing sibling-path or lookalike-host bypasses), webhook HTTP calls disable automatic redirect following (`follow_redirects=False`), and `download_url` preserves subpath deployments and cleanly falls back to `base_url` when `app_public_url` is blank.
+- **Disk space guard & rate limiting:** uploads reject with `507 Insufficient Storage` when free disk space drops below `MIN_FREE_DISK_MB` (default `512`, `0` disables), and auth/API endpoints enforce configurable per-IP sliding-window limits (`RATE_LIMIT_AUTH_PER_MIN`, `RATE_LIMIT_API_PER_MIN`).
+- **SQLite concurrency & timestamp fixes:** enabled `PRAGMA journal_mode=WAL`, `PRAGMA synchronous=NORMAL`, and `PRAGMA busy_timeout=30000` on SQLite connections, fixed `JobSchema` UTC serialization so aware datetimes never emit `+00:00Z`, and returned basename-only `processed_filepath` in API responses so internal server paths are not exposed.
+- **Reverse-proxy forward-auth & login feedback:** `/api/authz/forward-auth` now returns `200 OK` with `X-Auth-User` when already signed in (only redirecting to the IdP when unauthenticated), `/api/v1/tts-voices` accepts bearer/API-key auth, and the login page displays actionable error banners for `/?error=auth_not_configured`.
+
+### Code Organization & Maintenance
+- **Modularized backend:** extracted database models/CRUD (`filewizard/db.py`), webhook delivery (`filewizard/webhooks.py`), and auth/jobs/settings/API-key routers (`filewizard/routes/`) out of `main.py` while keeping `gunicorn main:app`, `huey_consumer main.huey`, and full TeX Live / XeLaTeX support intact.
+- **Expanded test coverage:** added unit and integration tests for database WAL/serialization, webhook validation/delivery, disk/rate-limit guards, API keys, OIDC discovery testing, Whisper language validation, and job history pagination/filtering.
+
 ## 0.5.4
 
 ### OIDC & Authentication

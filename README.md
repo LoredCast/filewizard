@@ -13,12 +13,12 @@ A self-hosted, browser-based utility for file conversion, OCR and audio transcri
 
 ## Features
 - Convert between many file formats; extendable via `settings.yml` to add any CLI tool.
-- OCR for PDFs and images (`tesseract` / `ocrmypdf`).
-- Audio transcription using Whisper models.
-- Simple, responsive dark UI with drag-and-drop and file picker.
-- Background job processing with real-time status updates and persistent history.
-- `/settings` page for configuring conversion tools and OAuth (runs without auth in local mode).
-- OCR in many languages, selectable per job.
+- OCR for PDFs and images (`tesseract` / `ocrmypdf`), with per-job multi-language selection.
+- Audio/video transcription using Whisper models with optional language pinning and SRT timestamps.
+- Text-to-speech synthesis via Piper TTS (all images) and Kokoro TTS (`latest` / `cuda`).
+- Simple, responsive dark UI with drag-and-drop (full conversion, OCR, Whisper, and TTS option pickers) and saved preferences.
+- Background job processing with real-time status updates, searchable/paginated history, and in-browser text output preview with one-click copy.
+- `/settings` page for configuring conversion tools, testing OIDC connections, and creating revocable per-user API keys for headless automation (`n8n`, `curl`, scripts).
 - Delete selected jobs, or remove finished jobs automatically after a number of days.
 - CPU-only by default; a `cuda` image is available for GPU transcription. Images for amd64 and arm64.
 
@@ -30,6 +30,7 @@ Built-in protections:
 - Conversion command templates are read-only on the settings page. Edit `config/settings.yml`, or set `ALLOW_COMMAND_EDITS=true` to edit them in the browser.
 - Secrets (OIDC client secret, webhook token) are never sent to the browser; leave the field empty to keep the stored value.
 - OIDC login uses PKCE (`S256`) by default (`auth_settings.oidc_pkce`), supporting both confidential clients and public clients (no `oidc_client_secret` needed when PKCE is on).
+- Scoped revocable API keys (`fw_...`) can be created on `/settings` for automation clients (`Authorization: Bearer fw_...` or `X-API-Key: fw_...`); only SHA-256 hashes are stored, and revoking a user's allowlist access immediately blocks their keys.
 - `auth_settings.allowed_users` / `allowed_domains` restrict which accounts of your identity provider may log in (both empty = everyone the provider accepts).
 - To report a security vulnerability privately, see [SECURITY.md](SECURITY.md).
 
@@ -43,6 +44,8 @@ Built-in protections:
 | `FRAME_ANCESTORS` | `'self'` | Who may embed the UI in a frame, e.g. `'self' https://dashboard.example.com`. |
 | `ALLOW_COMMAND_EDITS` | `false` | Allow editing/adding conversion command templates on the settings page. |
 | `CHILD_CPU_LIMIT_SECONDS` / `CHILD_MEMORY_LIMIT_MB` | `6000` / `4096` | Resource limits for converter processes (`0` disables the memory limit). |
+| `MIN_FREE_DISK_MB` | `512` | Reject uploads with HTTP `507` when free disk space drops below this threshold (`0` disables). |
+| `RATE_LIMIT_AUTH_PER_MIN` / `RATE_LIMIT_API_PER_MIN` | `30` / `120` | Per-IP sliding-window request limits per minute for auth routes and API endpoints (`0` disables). |
 | `STALE_UPLOAD_HOURS` | `6` | Abandoned chunked uploads are removed after this time. |
 
 #### Tech stack

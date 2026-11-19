@@ -28,6 +28,6 @@
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID the app runs as." Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
   <Config Name="LOCAL_ONLY" Target="LOCAL_ONLY" Default="True" Mode="" Description="True: no login (keep it on a trusted network). False: login through your OIDC provider, configured in settings.yml." Type="Variable" Display="always" Required="true" Mask="false">True</Config>
   <Config Name="SECRET_KEY" Target="SECRET_KEY" Default="" Mode="" Description="Optional session signing key; generated and stored in the config folder when empty." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
-  <Config Name="Download Kokoro TTS models" Target="DOWNLOAD_KOKORO_ON_STARTUP" Default="true" Mode="" Description="Download the Kokoro text-to-speech models (about 350 MB) on first start." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Download Kokoro TTS models" Target="DOWNLOAD_KOKORO_ON_STARTUP" Default="true" Mode="" Description="Download the Kokoro text-to-speech models (about 350 MB) on first start. Applies to :latest (full) and :cuda images; skipped automatically on :small." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="NVIDIA_VISIBLE_DEVICES" Target="NVIDIA_VISIBLE_DEVICES" Default="all" Mode="" Description="GPU(s) to use: all, or a GPU UUID from the Nvidia Driver plugin page." Type="Variable" Display="always" Required="true" Mask="false">all</Config>
 </Container>

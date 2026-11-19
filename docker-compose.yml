@@ -11,7 +11,10 @@ services:
       - SECRET_KEY= # optional; generated and stored in ./config if empty
       - PUID=1000 # user/group the app runs as; owns the mounted folders (Unraid: 99/100)
       - PGID=1000
-      - DOWNLOAD_KOKORO_ON_STARTUP=true
+      - DOWNLOAD_KOKORO_ON_STARTUP=true # used by :latest (full) and :cuda images; ignored automatically on :small
+      #- MIN_FREE_DISK_MB=512 # reject uploads with HTTP 507 below this free-space threshold (0 disables)
+      #- RATE_LIMIT_AUTH_PER_MIN=30 # per-IP auth requests/min (0 disables)
+      #- RATE_LIMIT_API_PER_MIN=120 # per-IP API requests/min (0 disables)
       #- SESSION_COOKIE_SECURE=true # when served over HTTPS
       #- CSRF_TRUSTED_ORIGINS=https://files.example.com # if your reverse proxy rewrites the Host header
       #- ALLOWED_HOSTS=files.example.com,192.168.1.10 # only answer to these host names
