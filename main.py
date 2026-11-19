@@ -3252,7 +3252,7 @@ async def get_ocr_languages(user: dict = Depends(require_user_or_api)):
 
 
 @app.get("/api/v1/tts-voices")
-async def get_tts_voices_list(user: dict = Depends(require_user)):
+async def get_tts_voices_list(user: dict = Depends(require_user_or_api)):
     if not installed_tts_engines():
         return JSONResponse(content={"error": "TTS feature not configured on server (no TTS engines found)."}, status_code=501)
     # Listing can take a while (network, kokoro-tts runs); it must not block the event loop.
@@ -3479,6 +3479,10 @@ async def forward_auth(request: Request):
     _enforce_rate_limit(_auth_rate_limiter, request)
     if LOCAL_ONLY_MODE:
         raise HTTPException(status_code=404, detail="Not available in LOCAL_ONLY mode.")
+    user = get_current_user(request)
+    if user:
+        identity = str(user.get("email") or user.get("sub") or "")
+        return JSONResponse({"authenticated": True, "user": identity}, headers={"X-Auth-User": identity})
     if not check_oidc_availability():
         raise HTTPException(status_code=401, detail="Authentication system is not properly configured")
     redirect_uri = _external_url(request, 'auth', APP_CONFIG.get("app_settings", {}).get("app_public_url"))

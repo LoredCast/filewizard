@@ -1070,6 +1070,15 @@ document.addEventListener('DOMContentLoaded', () => {
     function showLoginView() {
         if (appContainer) appContainer.style.display = 'none';
         if (loginContainer) loginContainer.style.display = 'flex';
+        const errorBanner = document.getElementById('login-error-banner');
+        const errorCode = new URLSearchParams(window.location.search).get('error');
+        if (errorBanner && errorCode) {
+            const messages = {
+                auth_not_configured: 'OIDC authentication is not configured yet. Configure auth_settings in config/settings.yml (or set LOCAL_ONLY=True on trusted networks).',
+            };
+            errorBanner.textContent = messages[errorCode] || `Login error: ${errorCode}`;
+            errorBanner.style.display = 'block';
+        }
         if (loginButton) loginButton.addEventListener('click', () => { window.location.href = apiUrl('/login'); });
     }
 

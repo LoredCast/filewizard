@@ -92,6 +92,18 @@ body {
     color: var(--primary-color);
     transform: scale(1.03);
 }
+
+.login-error-banner {
+    max-width: 440px;
+    margin: 0 auto 1.5rem auto;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--error-color);
+    border-radius: 6px;
+    background: rgba(255, 107, 107, 0.12);
+    color: var(--error-color);
+    font-size: 0.92rem;
+    line-height: 1.4;
+}
 /* --- END: Login View Styles --- */
 
 

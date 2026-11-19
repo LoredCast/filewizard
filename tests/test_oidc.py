@@ -41,6 +41,11 @@ def test_pkce_enabled_by_default_and_end_to_end_login(load_app, patch_oidc_trans
     )
 
     with TestClient(app_main.app, base_url="http://testserver") as client:
+        # Unauthenticated /api/authz/forward-auth redirects with PKCE S256
+        fwd_anon = client.get("/api/authz/forward-auth", follow_redirects=False)
+        assert fwd_anon.status_code == 302
+        provider.issue_code_from_authorize_url(fwd_anon.headers["location"])
+
         login_resp = client.get("/login", follow_redirects=False)
         assert login_resp.status_code == 302
         location = login_resp.headers["location"]
@@ -66,10 +71,11 @@ def test_pkce_enabled_by_default_and_end_to_end_login(load_app, patch_oidc_trans
         assert embedded_user["email"] == "admin@example.com"
         assert "groups" not in embedded_user
 
-        # /api/authz/forward-auth also sends PKCE S256
+        # Authenticated /api/authz/forward-auth returns 200 OK + X-Auth-User (Traefik/Caddy/Nginx compatible)
         fwd_resp = client.get("/api/authz/forward-auth", follow_redirects=False)
-        assert fwd_resp.status_code == 302
-        provider.issue_code_from_authorize_url(fwd_resp.headers["location"])
+        assert fwd_resp.status_code == 200
+        assert fwd_resp.headers["x-auth-user"] == "admin@example.com"
+        assert fwd_resp.json()["authenticated"] is True
 
         # /settings renders checkbox checked
         settings_page = client.get("/settings")
@@ -334,12 +340,14 @@ def test_bearer_token_routes_accept_oidc_bearer_tokens(load_app, patch_oidc_tran
     with TestClient(app_main.app, base_url="http://testserver") as client:
         # Unauthenticated calls fail with 401
         assert client.get("/api/v1/supported-formats/.pdf").status_code == 401
+        assert client.get("/api/v1/tts-voices").status_code == 401
         assert client.get("/download/zip-batch/nonexistent").status_code == 401
         assert client.post("/download/batch", json={"job_ids": []}).status_code == 401
 
         # With valid OIDC bearer token, routes authenticate and reach business logic
         headers = {"Authorization": f"Bearer {provider.access_token}"}
         assert client.get("/api/v1/supported-formats/.pdf", headers=headers).status_code == 200
+        assert client.get("/api/v1/tts-voices", headers=headers).status_code in (200, 501)
         assert client.get("/download/zip-batch/nonexistent", headers=headers).status_code == 404
         assert client.post("/download/batch", json={"job_ids": []}, headers=headers).status_code == 400
 
