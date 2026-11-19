@@ -88,6 +88,21 @@ from filewizard.auth import (
     register_oidc_client,
     verified_email as _verified_email,
 )
+from filewizard.db import (
+    Base,
+    FinalizeUploadPayload,
+    Job,
+    JobCreate,
+    JobSchema,
+    JobSelection,
+    JobStatusRequest,
+    create_engine_and_session,
+    create_job,
+    get_job,
+    get_jobs,
+    mark_job_as_completed,
+    update_job_status,
+)
 from filewizard.security import (
     CSP_EXEMPT_PATHS,
     MAX_UPLOAD_CHUNKS,
@@ -525,49 +540,8 @@ def load_app_config():
 # --------------------------------------------------------------------------------
 # --- 2. DATABASE & Schemas
 # --------------------------------------------------------------------------------
-engine = create_engine(
-    PATHS.DATABASE_URL,
-    connect_args={"check_same_thread": False, "timeout": 30},
-    poolclass=NullPool,
-)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-Base = declarative_base()
+engine, SessionLocal = create_engine_and_session(PATHS.DATABASE_URL)
 
-@event.listens_for(engine, "connect")
-def _set_sqlite_pragmas(dbapi_connection, connection_record):
-    c = dbapi_connection.cursor()
-    try:
-        c.execute("PRAGMA journal_mode=WAL;")
-        c.execute("PRAGMA synchronous=NORMAL;")
-    finally:
-        c.close()
-
-class Job(Base):
-    __tablename__ = "jobs"
-    id = Column(String, primary_key=True, index=True)
-    user_id = Column(String, index=True, nullable=True)
-    parent_job_id = Column(String, index=True, nullable=True)
-    task_type = Column(String, index=True)
-    status = Column(String, default="pending")
-    progress = Column(Integer, default=0)
-    original_filename = Column(String)
-    input_filepath = Column(String)
-    input_filesize = Column(Integer, nullable=True)
-    processed_filepath = Column(String, nullable=True)
-    output_filesize = Column(Integer, nullable=True)
-    result_preview = Column(Text, nullable=True)
-    error_message = Column(Text, nullable=True)
-    callback_url = Column(String, nullable=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
-
-    __table_args__ = (
-        # The job history (newest first) and its incremental polling (changed since ...).
-        Index("ix_jobs_user_created", "user_id", "created_at"),
-        Index("ix_jobs_user_updated", "user_id", "updated_at"),
-        # Downloads look up the job that owns a file.
-        Index("ix_jobs_processed_filepath", "processed_filepath"),
-    )
 
 def get_db():
     db = SessionLocal()
@@ -576,115 +550,10 @@ def get_db():
     finally:
         db.close()
 
-class JobCreate(BaseModel):
-    id: str
-    user_id: str | None = None
-    parent_job_id: str | None = None
-    task_type: str
-    original_filename: str
-    input_filepath: str
-    input_filesize: int | None = None
-    callback_url: str | None = None
-    processed_filepath: str | None = None
-
-class JobSchema(BaseModel):
-    id: str
-    parent_job_id: str | None = None
-    task_type: str
-    status: str
-    progress: int
-    original_filename: str
-    input_filesize: int | None = None
-    output_filesize: int | None = None
-    processed_filepath: str | None = None
-    result_preview: str | None = None
-    error_message: str | None = None
-    created_at: datetime
-    updated_at: datetime
-    model_config = ConfigDict(from_attributes=True)
-    @field_serializer('created_at', 'updated_at')
-    def serialize_dt(self, dt: datetime, _info):
-        return dt.isoformat() + "Z"
-
-class FinalizeUploadPayload(BaseModel):
-    upload_id: str
-    original_filename: str
-    total_chunks: int
-    task_type: str
-    model_size: str = ""
-    model_name: str = ""
-    output_format: str = ""
-    generate_timestamps: bool = False
-    ocr_language: str = ""  # e.g. "eng" or "eng+spa"; defaults to ocr_settings.ocrmypdf.language
-    callback_url: Optional[str] = None # For API chunked uploads
-
-class JobSelection(BaseModel):
-    job_ids: List[str]
-
 
 # --------------------------------------------------------------------------------
 # --- 3. CRUD OPERATIONS & WEBHOOKS
 # --------------------------------------------------------------------------------
-
-
-
-
-
-def get_job(db: Session, job_id: str):
-    # return db.query(Job).filter(Job.id == job_id).first()
-    return  db.query(Job).filter(Job.id == job_id).first()
-
-def get_jobs(db: Session, user_id: str | None = None, skip: int = 0, limit: int | None = 100):
-    query = db.query(Job)
-    if user_id:
-        query = query.filter(Job.user_id == user_id)
-    query = query.order_by(Job.created_at.desc()).offset(skip)
-    return (query.limit(limit) if limit else query).all()
-
-
-def create_job(db: Session, job: JobCreate):
-    db_job = Job(**job.model_dump())
-    db.add(db_job)
-    db.commit()
-    db.refresh(db_job)
-    return db_job
-
-def update_job_status(db: Session, job_id: str, status: str, progress: int = None, error: str = None):
-    # End the current transaction so the committed row is read (e.g. a cancellation by the web process).
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-    db_job = get_job(db, job_id)
-    if db_job:
-        if db_job.status == "cancelled" and status != "cancelled":
-            # A cancelled job stays cancelled even if its task later finishes or fails.
-            return db_job
-        db_job.status = status
-        if progress is not None:
-            db_job.progress = progress
-        if error:
-            db_job.error_message = error
-
-        db.commit()
-    return db_job
-
-def mark_job_as_completed(db: Session, job_id: str, output_filepath_str: str | None = None, preview: str | None = None):
-    db_job = get_job(db, job_id)
-    if db_job and db_job.status != 'cancelled':
-        if preview:
-            db_job.result_preview = preview.strip()[:2000]
-        if output_filepath_str:
-            try:
-                output_path = Path(output_filepath_str)
-                if output_path.exists():
-                    db_job.output_filesize = output_path.stat().st_size
-            except Exception:
-                logger.exception(f"Could not stat output file {output_filepath_str} for job {job_id}")
-
-        update_job_status(db, job_id, "completed", progress=100)
-    return db_job
-
 WEBHOOK_ATTEMPTS = 3
 
 
@@ -2651,17 +2520,6 @@ def cleanup_stale_uploads():
 # --- 5. FASTAPI APPLICATION
 # --------------------------------------------------------------------------------
 
-# --- SSE Broadcaster for real-time UI updates ---
-import asyncio
-import json
-
-
-
-
-
-# --------------------------------------------------------------------------------
-# --- 2. DATABASE & Schemas
-
 async def download_kokoro_models_if_missing():
     """Checks for Kokoro TTS model files and downloads them if they don't exist or are empty."""
     files_to_download = {
@@ -2677,17 +2535,13 @@ async def download_kokoro_models_if_missing():
         }
     }
     # All gunicorn workers run this at startup; only one may download, and files appear atomically.
-    lock_file = open(PATHS.KOKORO_TTS_MODELS_DIR / ".download.lock", "w")
-    try:
-        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock_file.close()
-        logger.info("Another worker is checking/downloading the Kokoro TTS models.")
-        return
-    try:
+    with open(PATHS.KOKORO_TTS_MODELS_DIR / ".download.lock", "w") as lock_file:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            logger.info("Another worker is checking/downloading the Kokoro TTS models.")
+            return
         await _download_kokoro_files(files_to_download)
-    finally:
-        lock_file.close()
 
 
 async def _download_kokoro_files(files_to_download: dict):
@@ -3973,9 +3827,6 @@ def get_job_status(job_id: str, db: Session = Depends(get_db), user: dict = Depe
     return job
 
 
-
-class JobStatusRequest(BaseModel):
-    job_ids: TypingList[str]
 
 @app.post("/api/v1/jobs/status", response_model=TypingList[JobSchema])
 def get_jobs_status(payload: JobStatusRequest, db: Session = Depends(get_db), user: dict = Depends(require_user_or_api)):
