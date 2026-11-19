@@ -35,7 +35,7 @@ jobs:
           pip install -c /tmp/constraints.txt -r requirements-test.txt
 
       - name: Compile Python modules
-        run: python -m py_compile main.py filewizard/*.py tests/*.py
+        run: python -m py_compile main.py filewizard/*.py filewizard/routes/*.py tests/*.py
 
       - name: Run pytest
         run: pytest -v

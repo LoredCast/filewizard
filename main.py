@@ -148,6 +148,23 @@ from filewizard.webhooks import (
     WEBHOOK_ATTEMPTS,
     send_webhook_notification as _send_webhook_notification,
 )
+from filewizard.routes import (
+    build_auth_router,
+    build_jobs_router,
+    build_settings_router,
+)
+from filewizard.routes.jobs import (
+    FINAL_JOB_STATES,
+    JOB_HISTORY_LIMIT,
+    MAX_CHANGED_JOBS,
+    MAX_SELECTED_JOBS,
+    PRECOMPRESSED_SUFFIXES,
+    content_disposition as _content_disposition,
+    delete_job_files as _delete_job_files_in,
+    delete_jobs_and_files as _delete_jobs_and_files_in,
+    parse_timestamp as _parse_timestamp,
+    zip_files_response as _zip_files_response,
+)
 
 load_dotenv()
 
@@ -3390,103 +3407,20 @@ async def api_finalize_upload(
 
 
 # --------------------------------------------------------------------------------
-# --- AUTH & PAGE ROUTES
+# --- AUTH, PAGE, SETTINGS & JOB ROUTES
 # --------------------------------------------------------------------------------
-if not LOCAL_ONLY_MODE:
-    @app.get('/login')
-    async def login(request: Request):
-        _enforce_rate_limit(_auth_rate_limiter, request)
-        if not check_oidc_availability():
-            logger.warning("OIDC not available, redirecting to home with error")
-            return RedirectResponse(url='/?error=auth_not_configured')
-        redirect_uri = _external_url(request, 'auth', APP_CONFIG.get("app_settings", {}).get("app_public_url"))
-        return await oauth.oidc.authorize_redirect(request, redirect_uri)
+app.include_router(
+    build_auth_router(
+        local_only_mode=LOCAL_ONLY_MODE,
+        oauth=oauth,
+        get_app_config=lambda: APP_CONFIG,
+        check_oidc_availability=check_oidc_availability,
+        get_current_user=get_current_user,
+        is_user_allowed=is_user_allowed,
+        enforce_auth_rate_limit=lambda request: _enforce_rate_limit(_auth_rate_limiter, request),
+    )
+)
 
-    @app.get('/auth')
-    async def auth(request: Request):
-        _enforce_rate_limit(_auth_rate_limiter, request)
-        if not check_oidc_availability():
-            logger.warning("OIDC not available for authentication")
-            raise HTTPException(status_code=401, detail="Authentication system is not properly configured")
-
-        try:
-            token = await oauth.oidc.authorize_access_token(request)
-            id_token_claims = dict(token.get("userinfo") or {})
-            metadata = await oauth.oidc.load_server_metadata()
-            userinfo_claims = dict(await oauth.oidc.userinfo(token=token)) if metadata.get("userinfo_endpoint") else {}
-            if not userinfo_claims and not id_token_claims:
-                raise RuntimeError("OIDC provider returned neither userinfo nor id_token claims.")
-            user = compact_session_user(merge_oidc_user_claims(id_token_claims, userinfo_claims))
-            if not user.get("sub"):
-                raise RuntimeError("OIDC user claims are missing 'sub'.")
-        except Exception as e:
-            logger.error(f"Authentication failed: {e}")
-            raise HTTPException(status_code=401, detail="Authentication failed")
-        if not is_user_allowed(user):
-            logger.warning(f"Login rejected for '{user.get('email')}': not in auth_settings.allowed_users/allowed_domains.")
-            request.session.clear()
-            raise HTTPException(status_code=403, detail="This account is not allowed to use this service.")
-        request.session['user'] = user
-        id_token = fit_session_id_token(user, token.get('id_token'))
-        if id_token:
-            request.session['id_token'] = id_token
-        else:
-            request.session.pop('id_token', None)
-        return RedirectResponse(url='/')
-
-    @app.get("/logout")
-    async def logout(request: Request):
-        if not check_oidc_availability():
-            request.session.clear()
-            return RedirectResponse(url="/", status_code=302)
-
-        try:
-            # The metadata is fetched lazily; this worker may not have loaded it yet.
-            await oauth.oidc.load_server_metadata()
-            logout_endpoint = (
-                oauth.oidc.server_metadata.get("end_session_endpoint")
-                or _clean_oidc_url(APP_CONFIG.get("auth_settings", {}).get("oidc_end_session_endpoint"))
-            )
-            if not logout_endpoint:
-                request.session.clear()
-                logger.warning("OIDC 'end_session_endpoint' not found. Performing local-only logout.")
-                return RedirectResponse(url="/", status_code=302)
-
-            # RP-initiated logout: providers such as Keycloak require id_token_hint (or client_id)
-            # alongside post_logout_redirect_uri.
-            post_logout_uri = _external_url(request, "get_index", APP_CONFIG.get("app_settings", {}).get("app_public_url"))
-            params = {"post_logout_redirect_uri": post_logout_uri}
-            id_token = request.session.get("id_token")
-            if id_token:
-                params["id_token_hint"] = id_token
-            client_id = APP_CONFIG.get("auth_settings", {}).get("oidc_client_id")
-            if client_id:
-                params["client_id"] = client_id
-            separator = "&" if "?" in logout_endpoint else "?"
-            logout_url = f"{logout_endpoint}{separator}{urlencode(params)}"
-        except Exception as e:
-            logger.warning(f"Could not determine OIDC logout endpoint: {e}. Performing local-only logout.")
-            request.session.clear()
-            return RedirectResponse(url="/", status_code=302)
-
-        request.session.clear()
-        return RedirectResponse(url=logout_url, status_code=302)
-
-
-# This is for reverse proxies that use forward auth
-@app.get("/api/authz/forward-auth")
-async def forward_auth(request: Request):
-    _enforce_rate_limit(_auth_rate_limiter, request)
-    if LOCAL_ONLY_MODE:
-        raise HTTPException(status_code=404, detail="Not available in LOCAL_ONLY mode.")
-    user = get_current_user(request)
-    if user:
-        identity = str(user.get("email") or user.get("sub") or "")
-        return JSONResponse({"authenticated": True, "user": identity}, headers={"X-Auth-User": identity})
-    if not check_oidc_availability():
-        raise HTTPException(status_code=401, detail="Authentication system is not properly configured")
-    redirect_uri = _external_url(request, 'auth', APP_CONFIG.get("app_settings", {}).get("app_public_url"))
-    return await oauth.oidc.authorize_redirect(request, redirect_uri)
 
 @app.get("/")
 async def get_index(request: Request):
@@ -3513,6 +3447,7 @@ async def get_index(request: Request):
         "conversion_tools": conversion_tools, "upload_limits": upload_limits, "local_only_mode": LOCAL_ONLY_MODE
     })
 
+
 # --- Settings page & API ---
 # Editing a command template from the browser decides which programs the server executes, so it
 # is off unless explicitly enabled. Templates can always be changed in config/settings.yml.
@@ -3529,388 +3464,41 @@ def _validate_settings_payload(payload: dict) -> List[str]:
     )
 
 
-@app.get("/settings")
-async def get_settings_page(request: Request):
-    """Settings page: configuration for admins, history management for every user."""
-    user = get_current_user(request)
-    if not user:
-        return RedirectResponse(url="/", status_code=302)
-    admin_status = is_admin(request)
-    context = {"config": {}, "config_source": "", "secrets_set": {}, "user": user, "is_admin": admin_status,
-               "local_only_mode": LOCAL_ONLY_MODE, "allow_command_edits": ALLOW_COMMAND_EDITS,
-               "unavailable_tools": UNAVAILABLE_TOOLS, "ocr_languages": await run_in_threadpool(installed_ocr_languages)}
-    if not admin_status:
-        return templates.TemplateResponse(request, "settings.html", context)
+app.include_router(
+    build_settings_router(
+        templates=templates,
+        local_only_mode=LOCAL_ONLY_MODE,
+        allow_command_edits=ALLOW_COMMAND_EDITS,
+        get_app_config=lambda: APP_CONFIG,
+        get_paths=lambda: PATHS,
+        get_unavailable_tools=lambda: UNAVAILABLE_TOOLS,
+        get_current_user=get_current_user,
+        is_admin=is_admin,
+        require_admin=require_admin,
+        installed_ocr_languages=installed_ocr_languages,
+        validate_settings_payload=_validate_settings_payload,
+        load_app_config=load_app_config,
+        configure_oidc=_configure_oidc,
+    )
+)
 
-    # Deep copy: the normalization below must not mutate the live configuration.
-    current_config = copy.deepcopy(APP_CONFIG)
-    secrets_set = {}
-    for section, key in SECRET_SETTINGS:
-        section_data = current_config.setdefault(section, {})
-        secrets_set[key] = bool(section_data.get(key))
-        section_data[key] = ""
 
-    # Ensure all required nested dictionaries exist
-    current_config.setdefault("app_settings", {})
-    current_config.setdefault("auth_settings", {})
-    current_config["auth_settings"]["oidc_pkce"] = _oidc_pkce_enabled(current_config["auth_settings"])
-    current_config.setdefault("transcription_settings", {}).setdefault("whisper", {})
-    current_config.setdefault("tts_settings", {}).setdefault("piper", {}).setdefault("synthesis_config", {})
-    current_config.setdefault("conversion_tools", {})
-    current_config.setdefault("ocr_settings", {}).setdefault("ocrmypdf", {})
-
-    # Fix potential format issues in conversion tools - ensure 'formats' is always a dict
-    for tool_id, tool_config in current_config.get("conversion_tools", {}).items():
-        if "formats" in tool_config:
-            formats_data = tool_config["formats"]
-            if isinstance(formats_data, list):
-                # Convert list back to dict format - this handles cases where JS processing created a list
-                formats_dict = {}
-                for item in formats_data:
-                    if isinstance(item, str) and ':' in item:
-                        parts = item.split(':', 1)  # Split only on first colon to handle values with colons
-                        key = parts[0].strip()
-                        value = parts[1].strip() if len(parts) > 1 else ""
-                        if key:  # Only add if key is not empty
-                            formats_dict[key] = value
-                tool_config["formats"] = formats_dict
-            elif not isinstance(formats_data, dict):
-                # If it's neither list nor dict, set to empty dict
-                tool_config["formats"] = {}
-
-    # Determine the source file for display purposes
-    config_source = "none"
-    if PATHS.SETTINGS_FILE.exists():
-        config_source = str(PATHS.SETTINGS_FILE.name)
-    elif PATHS.DEFAULT_SETTINGS_FILE.exists():
-        config_source = str(PATHS.DEFAULT_SETTINGS_FILE.name)
-
-    context.update({"config": current_config, "config_source": config_source, "secrets_set": secrets_set})
-    return templates.TemplateResponse(request, "settings.html", context)
-
-@app.post("/settings/save")
-async def save_settings(
-    request: Request, new_config_from_ui: Dict = Body(...), admin: bool = Depends(require_admin)
-):
-    """Safely updates settings.yml by merging UI changes with the existing file."""
-    tmp_path = PATHS.SETTINGS_FILE.with_suffix(".tmp")
-    user = get_current_user(request)
-    try:
-        if not new_config_from_ui:
-            if PATHS.SETTINGS_FILE.exists():
-                PATHS.SETTINGS_FILE.unlink()
-                logger.info(f"Admin '{user.get('email')}' reverted to default settings.")
-            load_app_config()
-            _configure_oidc()
-            return JSONResponse({"message": "Settings reverted to default."})
-
-        # Pre-process the incoming config to fix formatting issues
-        processed_config = _preprocess_settings_for_saving(new_config_from_ui)
-        _drop_blank_secrets(processed_config)
-        errors = _validate_settings_payload(processed_config)
-        if errors:
-            logger.warning(f"Rejected settings update from admin '{user.get('email')}': {errors}")
-            raise HTTPException(status_code=400, detail=" ".join(errors[:10]))
-
-        try:
-            with PATHS.SETTINGS_FILE.open("r", encoding="utf8") as f:
-                current_config_on_disk = yaml.safe_load(f) or {}
-        except FileNotFoundError:
-            current_config_on_disk = {}
-
-        merged_config = deep_merge(processed_config, current_config_on_disk)
-
-        with tmp_path.open("w", encoding="utf8") as f:
-            yaml.safe_dump(merged_config, f, default_flow_style=False, sort_keys=False, width=float('inf'))
-
-        tmp_path.replace(PATHS.SETTINGS_FILE)
-        logger.info(f"Admin '{user.get('email')}' updated settings.yml.")
-        load_app_config()
-        _configure_oidc()
-        return JSONResponse({"message": "Settings saved successfully."})
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception(f"Failed to update settings for admin '{user.get('email')}'")
-        if tmp_path.exists(): tmp_path.unlink()
-        raise HTTPException(status_code=500, detail=f"Could not save settings.yml: {e}")
-
-# --------------------------------------------------------------------------------
-# --- JOB MANAGEMENT & UTILITY ROUTES
-# --------------------------------------------------------------------------------
 def _delete_job_files(jobs) -> tuple[int, list]:
-    """Deletes the processed files of the given jobs. Returns (deleted_count, failed_names)."""
-    deleted_count, errors = 0, []
-    for job in jobs:
-        if job.processed_filepath:
-            try:
-                p = ensure_path_is_safe(Path(job.processed_filepath), [PATHS.PROCESSED_DIR])
-                if p.is_file():
-                    p.unlink()
-                    deleted_count += 1
-            except Exception:
-                errors.append(Path(job.processed_filepath).name)
-                logger.exception(f"Could not delete file {Path(job.processed_filepath).name}")
-    return deleted_count, errors
-
-
-FINAL_JOB_STATES = ("completed", "failed", "cancelled")
-MAX_SELECTED_JOBS = 1000
+    return _delete_job_files_in(jobs, PATHS.PROCESSED_DIR)
 
 
 def delete_jobs_and_files(db: Session, jobs: list) -> tuple[list, int]:
-    """
-    Deletes jobs with their processed files (and the inputs of jobs that never started).
-    Active jobs are cancelled first so running tools get killed. Returns (deleted_ids, files_deleted).
-    """
-    active_ids = [job.id for job in jobs if job.status in ("pending", "processing")]
-    if active_ids:
-        db.query(Job).filter(Job.id.in_(active_ids)).update({"status": "cancelled"}, synchronize_session=False)
-        db.commit()
-    files_deleted, _errors = _delete_job_files(jobs)
-    for job in jobs:
-        if job.id in active_ids and job.input_filepath:
-            try:
-                input_path = ensure_path_is_safe(Path(job.input_filepath), [PATHS.UPLOADS_DIR, PATHS.CHUNK_TMP_DIR])
-                input_path.unlink(missing_ok=True)
-            except Exception:
-                logger.debug(f"Could not remove input of deleted job {job.id}", exc_info=True)
-    deleted_ids = [job.id for job in jobs]
-    for start in range(0, len(deleted_ids), 500):
-        db.query(Job).filter(Job.id.in_(deleted_ids[start:start + 500])).delete(synchronize_session=False)
-    db.commit()
-    return deleted_ids, files_deleted
+    return _delete_jobs_and_files_in(db, jobs, PATHS.PROCESSED_DIR, [PATHS.UPLOADS_DIR, PATHS.CHUNK_TMP_DIR])
 
 
-@app.post("/jobs/delete")
-def delete_selected_jobs(payload: JobSelection, db: Session = Depends(get_db), user: dict = Depends(require_user_or_api)):
-    """Deletes the selected jobs of the current user, their files and, for ZIP batches, their sub-jobs."""
-    job_ids = list(dict.fromkeys(payload.job_ids))[:MAX_SELECTED_JOBS]
-    if not job_ids:
-        raise HTTPException(status_code=400, detail="No job IDs provided.")
-    jobs = db.query(Job).filter(Job.id.in_(job_ids), Job.user_id == user['sub']).all()
-    batch_ids = [job.id for job in jobs if job.task_type == "unzip"]
-    if batch_ids:
-        known = {job.id for job in jobs}
-        jobs += [child for child in db.query(Job).filter(Job.parent_job_id.in_(batch_ids), Job.user_id == user['sub']).all()
-                 if child.id not in known]
-    deleted_ids, files_deleted = delete_jobs_and_files(db, jobs)
-    logger.info(f"User {user['sub']} deleted {len(deleted_ids)} jobs and {files_deleted} files.")
-    return {"deleted": deleted_ids, "files_deleted": files_deleted}
-
-
-@app.post("/settings/clear-history")
-def clear_job_history(db: Session = Depends(get_db), user: dict = Depends(require_user)):
-    """
-    Deletes the user's job records together with their processed files (they'd be unreachable
-    otherwise). Running jobs are cancelled first, so their converters are stopped.
-    """
-    try:
-        deleted_ids, files_deleted = delete_jobs_and_files(db, db.query(Job).filter(Job.user_id == user['sub']).all())
-        logger.info(f"Cleared {len(deleted_ids)} jobs and {files_deleted} files for user {user['sub']}.")
-        return {"deleted_count": len(deleted_ids), "files_deleted": files_deleted}
-    except Exception:
-        db.rollback()
-        logger.exception("Failed to clear job history")
-        raise HTTPException(status_code=500, detail="Database error while clearing history.")
-
-@app.post("/settings/delete-files")
-def delete_processed_files(db: Session = Depends(get_db), user: dict = Depends(require_user)):
-    # All of the user's jobs, not just the 100 most recent ones.
-    deleted_count, errors = _delete_job_files(get_jobs(db, user_id=user['sub'], limit=None))
-    if errors:
-        raise HTTPException(status_code=500, detail=f"Could not delete some files: {', '.join(errors)}")
-    logger.info(f"Deleted {deleted_count} files for user {user['sub']}.")
-    return {"deleted_count": deleted_count}
-
-@app.post("/job/{job_id}/cancel", status_code=status.HTTP_202_ACCEPTED)
-def cancel_job(job_id: str, db: Session = Depends(get_db), user: dict = Depends(require_user)):
-    job = get_job(db, job_id)
-    if not job or job.user_id != user['sub']:
-        raise HTTPException(status_code=404, detail="Job not found.")
-    if job.status in ["pending", "processing"]:
-        job = update_job_status(db, job_id, status="cancelled")
-        # The updated job lets the page show the new state without waiting for its next poll.
-        return {"message": "Job cancellation requested.", "job": JobSchema.model_validate(job).model_dump() if job else None}
-    raise HTTPException(status_code=400, detail=f"Job is already in a final state ({job.status}).")
-
-JOB_HISTORY_LIMIT = 100
-MAX_CHANGED_JOBS = 5000
-
-
-def _parse_timestamp(value: str) -> datetime:
-    """Parses an ISO 8601 timestamp (as sent in JobSchema) into the naive UTC the database stores."""
-    try:
-        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except (AttributeError, ValueError):
-        raise HTTPException(status_code=400, detail=f"Invalid timestamp '{value}'.")
-    if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-    return parsed
-
-
-@app.get("/jobs", response_model=List[JobSchema])
-def get_all_jobs(since: Optional[str] = None, db: Session = Depends(get_db), user: dict = Depends(require_user)):
-    """
-    Without `since`: the user's most recent jobs, each ZIP batch together with all of its sub-jobs
-    (sub-jobs don't count towards the limit, so a big batch can't push its own parent out of the list).
-    With `since` (an ISO timestamp, e.g. the newest updated_at seen so far): only the jobs created or
-    changed at or after that time, which keeps polling cheap.
-    """
-    if since:
-        return (db.query(Job)
-                .filter(Job.user_id == user['sub'], Job.updated_at >= _parse_timestamp(since))
-                .order_by(Job.updated_at)
-                .limit(MAX_CHANGED_JOBS)
-                .all())
-    jobs = (db.query(Job)
-            .filter(Job.user_id == user['sub'], Job.parent_job_id.is_(None))
-            .order_by(Job.created_at.desc())
-            .limit(JOB_HISTORY_LIMIT)
-            .all())
-    batch_ids = [job.id for job in jobs if job.task_type == "unzip"]
-    for start in range(0, len(batch_ids), 500):
-        jobs += (db.query(Job)
-                 .filter(Job.parent_job_id.in_(batch_ids[start:start + 500]), Job.user_id == user['sub'])
-                 .order_by(Job.created_at.desc())
-                 .all())
-    return jobs
-
-@app.get("/job/{job_id}", response_model=JobSchema)
-def get_job_status(job_id: str, db: Session = Depends(get_db), user: dict = Depends(require_user_or_api)):
-    job = get_job(db, job_id)
-    if not job or job.user_id != user['sub']:
-        raise HTTPException(status_code=404, detail="Job not found.")
-    return job
-
-
-
-@app.post("/api/v1/jobs/status", response_model=TypingList[JobSchema])
-def get_jobs_status(payload: JobStatusRequest, db: Session = Depends(get_db), user: dict = Depends(require_user_or_api)):
-    """
-    Accepts a list of job IDs and returns their current status.
-    This is used by the frontend for polling active jobs.
-    """
-    if not payload.job_ids:
-        return []
-    
-    # Fetch all requested jobs from the database in a single query
-    jobs = db.query(Job).filter(Job.id.in_(payload.job_ids), Job.user_id == user['sub']).all()
-    return jobs
-
-
-
-@app.get("/download/{filename}")
-def download_file(filename: str, db: Session = Depends(get_db), user: dict = Depends(require_user_or_api)):
-    file_path = ensure_path_is_safe(PATHS.PROCESSED_DIR / filename, [PATHS.PROCESSED_DIR])
-    if not file_path.is_file():
-        raise HTTPException(status_code=404, detail="File not found.")
-    # API users can download files they own via webhook URL. UI users need session.
-    job_owner_id = user.get('sub') if user else None
-    job = db.query(Job).filter(Job.processed_filepath == str(file_path), Job.user_id == job_owner_id).first()
-    if not job:
-        raise HTTPException(status_code=403, detail="You do not have permission to download this file.")
-    download_filename = Path(job.original_filename).stem + Path(job.processed_filepath).suffix
-    return FileResponse(path=file_path, filename=download_filename, media_type="application/octet-stream")
-
-def _content_disposition(filename: str) -> str:
-    """Attachment header with an ASCII fallback and an RFC 5987 UTF-8 name."""
-    fallback = safe_basename(filename)
-    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
-
-
-# Formats that are compressed already; they are stored in ZIP downloads as they are.
-PRECOMPRESSED_SUFFIXES = frozenset({
-    ".7z", ".aac", ".avif", ".azw3", ".bz2", ".cbz", ".docx", ".epub", ".flac", ".gif", ".gz", ".heic",
-    ".heif", ".jpeg", ".jpg", ".jxl", ".m4a", ".m4v", ".mkv", ".mobi", ".mov", ".mp3", ".mp4", ".odp",
-    ".ods", ".odt", ".ogg", ".opus", ".pdf", ".png", ".pptx", ".webm", ".webp", ".xlsx", ".xz", ".zip",
-})
-
-
-def _zip_files_response(entries: List[tuple], download_name: str) -> StreamingResponse:
-    """
-    Builds a ZIP of (path, archive_name) entries in a spooled temp file (memory up to 32 MB,
-    disk beyond) and streams it. Call via run_in_threadpool: zipping blocks.
-    """
-    spool = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
-    used_names = set()
-    with zipfile.ZipFile(spool, "w", zipfile.ZIP_DEFLATED) as zip_file:
-        for file_path, arcname in entries:
-            stem, suffix = Path(arcname).stem, Path(arcname).suffix
-            unique_name, counter = arcname, 1
-            while unique_name in used_names:
-                counter += 1
-                unique_name = f"{stem} ({counter}){suffix}"
-            used_names.add(unique_name)
-            # Deflating media, PDFs or Office files costs a lot of CPU and saves next to nothing.
-            compress_type = zipfile.ZIP_STORED if Path(file_path).suffix.lower() in PRECOMPRESSED_SUFFIXES else zipfile.ZIP_DEFLATED
-            zip_file.write(file_path, arcname=unique_name, compress_type=compress_type)
-    spool.seek(0)
-
-    def iter_file():
-        try:
-            while chunk := spool.read(1024 * 1024):
-                yield chunk
-        finally:
-            spool.close()
-
-    return StreamingResponse(iter_file(), media_type="application/zip",
-                             headers={"Content-Disposition": _content_disposition(download_name)})
-
-
-@app.post("/download/batch", response_class=StreamingResponse)
-async def download_batch(request: Request, db: Session = Depends(get_db), user: dict = Depends(require_user_or_api)):
-    """
-    ZIP of the selected jobs' results. Takes JSON ({"job_ids": [...]}) or a form with repeated
-    job_ids fields; the web UI submits a form so the browser streams the download to disk.
-    """
-    if request.headers.get("content-type", "").startswith(("application/x-www-form-urlencoded", "multipart/form-data")):
-        job_ids = [str(v) for v in (await request.form()).getlist("job_ids")]
-    else:
-        try:
-            job_ids = JobSelection.model_validate(await request.json()).job_ids
-        except ValueError:
-            raise HTTPException(status_code=422, detail="Expected {\"job_ids\": [...]}.")
-    job_ids = list(dict.fromkeys(job_ids))[:MAX_SELECTED_JOBS]
-    if not job_ids:
-        raise HTTPException(status_code=400, detail="No job IDs provided.")
-
-    entries = []
-    for job in db.query(Job).filter(Job.id.in_(job_ids), Job.user_id == user['sub'], Job.status == 'completed').all():
-        if job.processed_filepath:
-            file_path = ensure_path_is_safe(Path(job.processed_filepath), [PATHS.PROCESSED_DIR])
-            if file_path.exists():
-                entries.append((file_path, f"{Path(safe_basename(job.original_filename)).stem}_{job.id}{file_path.suffix}"))
-
-    return await run_in_threadpool(_zip_files_response, entries, f"file-wizard-batch-{uuid.uuid4().hex[:8]}.zip")
-
-@app.get("/download/zip-batch/{job_id}", response_class=StreamingResponse)
-async def download_zip_batch(job_id: str, db: Session = Depends(get_db), user: dict = Depends(require_user_or_api)):
-    """Downloads all processed files from a ZIP upload batch as a new ZIP file."""
-    parent_job = get_job(db, job_id)
-    if not parent_job or parent_job.user_id != user['sub']:
-        raise HTTPException(status_code=404, detail="Parent job not found.")
-    if parent_job.task_type != 'unzip':
-        raise HTTPException(status_code=400, detail="This job is not a batch upload.")
-
-    child_jobs = db.query(Job).filter(Job.parent_job_id == job_id, Job.status == 'completed').all()
-    if not child_jobs:
-        raise HTTPException(status_code=404, detail="No completed sub-jobs found for this batch.")
-
-    entries = []
-    for job in child_jobs:
-        if job.processed_filepath:
-            file_path = ensure_path_is_safe(Path(job.processed_filepath), [PATHS.PROCESSED_DIR])
-            if file_path.exists():
-                # Create a more user-friendly name inside the zip
-                entries.append((file_path, f"{Path(safe_basename(job.original_filename)).stem}{file_path.suffix}"))
-
-    if not entries:
-         raise HTTPException(status_code=404, detail="No processed files found for the completed sub-jobs.")
-
-    batch_filename = f"{Path(parent_job.original_filename).stem}_processed.zip"
-    return await run_in_threadpool(_zip_files_response, entries, batch_filename)
+app.include_router(
+    build_jobs_router(
+        get_db=get_db,
+        require_user=require_user,
+        require_user_or_api=require_user_or_api,
+        get_paths=lambda: PATHS,
+    )
+)
 
 @app.get("/api/v1/supported-formats/{file_extension}")
 async def get_supported_formats_for_file_type(file_extension: str, user: dict = Depends(require_user_or_api)):
