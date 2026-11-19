@@ -8,6 +8,7 @@ from starlette.datastructures import Headers
 
 from filewizard.security import (
     ensure_path_is_safe,
+    is_allowed_callback_url,
     is_csrf_safe,
     resolve_whisper_model,
     safe_basename,
@@ -18,6 +19,10 @@ from filewizard.security import (
     validate_file_type,
     validate_tts_model_name,
 )
+from filewizard.db import Base, JobCreate, create_engine_and_session, create_job, mark_job_as_completed
+from filewizard.webhooks import build_download_url, send_webhook_notification
+import httpx
+import json
 
 
 def test_ensure_path_is_safe_blocks_traversal(tmp_path):
@@ -127,3 +132,63 @@ def test_csrf_helper_and_security_headers(load_app):
             headers={"Origin": "https://evil.example"},
         )
         assert blocked.status_code == 403
+
+
+def test_callback_url_validation_and_webhook_delivery(tmp_path):
+    # Path prefix boundaries & host spoofing protection
+    allowed = ["https://n8n.example.com/webhook", "hooks.internal:5678"]
+    assert is_allowed_callback_url("https://n8n.example.com/webhook", allowed) is True
+    assert is_allowed_callback_url("https://n8n.example.com/webhook/abc", allowed) is True
+    assert is_allowed_callback_url("https://n8n.example.com/webhook-evil", allowed) is False
+    assert is_allowed_callback_url("https://n8n.example.com/other", allowed) is False
+    assert is_allowed_callback_url("http://n8n.example.com/webhook", allowed) is False
+    assert is_allowed_callback_url("https://hooks.internal:5678/cb", allowed) is True
+    assert is_allowed_callback_url("https://hooks.internal.evil.com/cb", allowed) is False
+    assert is_allowed_callback_url("file:///etc/passwd", ["file:///"]) is False
+
+    # Subpath-preserving download_url & empty app_public_url fallback
+    assert build_download_url("out.pdf", "https://example.com/fw/", "http://internal:8000/") == "https://example.com/fw/download/out.pdf"
+    assert build_download_url("out.pdf", "", "http://files.lan:8000/") == "http://files.lan:8000/download/out.pdf"
+
+    # End-to-end webhook retry & payload check (with follow_redirects=False)
+    engine, session_local = create_engine_and_session(f"sqlite:///{tmp_path / 'wh.db'}")
+    Base.metadata.create_all(bind=engine)
+    db = session_local()
+    create_job(
+        db,
+        JobCreate(
+            id="wh-1",
+            user_id="u1",
+            task_type="conversion",
+            original_filename="doc.md",
+            input_filepath="/tmp/doc.md",
+            processed_filepath="/app/processed/doc_wh-1.pdf",
+            callback_url="https://n8n.example.com/webhook/done",
+        ),
+    )
+    mark_job_as_completed(db, "wh-1")
+    db.close()
+
+    calls = []
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append({"url": str(request.url), "headers": dict(request.headers), "json": json.loads(request.content)})
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(200)
+
+    transport = httpx.MockTransport(handler)
+    send_webhook_notification(
+        "wh-1",
+        {
+            "app_settings": {"app_public_url": ""},
+            "webhook_settings": {"enabled": True, "callback_bearer_token": "tok-abc"},
+        },
+        "https://files.example.com/fw/",
+        session_local,
+        sleep_fn=lambda _s: None,
+        client_factory=lambda: httpx.Client(transport=transport),
+    )
+    assert len(calls) == 2
+    assert calls[1]["headers"]["authorization"] == "Bearer tok-abc"
+    assert calls[1]["json"]["download_url"] == "https://files.example.com/fw/download/doc_wh-1.pdf"
+

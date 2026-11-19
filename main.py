@@ -118,6 +118,7 @@ from filewizard.security import (
     get_file_extension,
     get_file_mime_type,
     host_key as _host_key,
+    is_allowed_callback_url,
     is_csrf_safe as _is_csrf_safe_for,
     resolve_whisper_model,
     safe_basename,
@@ -137,6 +138,11 @@ from filewizard.settings import (
     drop_blank_secrets as _drop_blank_secrets,
     preprocess_settings_for_saving as _preprocess_settings_for_saving,
     validate_settings_payload as _validate_settings_payload_for,
+)
+
+from filewizard.webhooks import (
+    WEBHOOK_ATTEMPTS,
+    send_webhook_notification as _send_webhook_notification,
 )
 
 load_dotenv()
@@ -554,74 +560,8 @@ def get_db():
 # --------------------------------------------------------------------------------
 # --- 3. CRUD OPERATIONS & WEBHOOKS
 # --------------------------------------------------------------------------------
-WEBHOOK_ATTEMPTS = 3
-
-
 def send_webhook_notification(job_id: str, app_config: Dict[str, Any], base_url: str):
-    """
-    Sends a notification to the callback URL if one is configured for the job. Connection errors,
-    5xx and 429 responses are retried (3 attempts in total, 2 s and 4 s apart).
-    """
-    webhook_config = app_config.get("webhook_settings", {})
-    if not webhook_config.get("enabled", False):
-        return
-
-    db = SessionLocal()
-    try:
-        job = get_job(db, job_id)
-        if not job or not job.callback_url:
-            return
-
-        download_url = None
-        if job.status == "completed" and job.processed_filepath:
-            filename = Path(job.processed_filepath).name
-            public_url = app_config.get("app_settings", {}).get("app_public_url", base_url)
-            if not public_url:
-                logger.warning(f"app_public_url is not set. Cannot generate a full download URL for job {job_id}.")
-                download_url = f"/download/{filename}" # Relative URL as fallback
-            else:
-                download_url = urljoin(public_url, f"/download/{filename}")
-
-        callback_url = job.callback_url
-        payload = {
-            "job_id": job.id,
-            "status": job.status,
-            "original_filename": job.original_filename,
-            "download_url": download_url,
-            "error_message": job.error_message,
-            "created_at": job.created_at.isoformat() + "Z",
-            "updated_at": job.updated_at.isoformat() + "Z",
-        }
-    except Exception as e:
-        logger.exception(f"An unexpected error occurred in send_webhook_notification for job {job_id}: {e}")
-        return
-    finally:
-        db.close()  # not held open while the callback (and its retries) run
-
-    headers = {"Content-Type": "application/json", "User-Agent": "FileProcessor-Webhook/1.0"}
-    token = webhook_config.get("callback_bearer_token")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-
-    for attempt in range(1, WEBHOOK_ATTEMPTS + 1):
-        try:
-            with httpx.Client() as client:
-                response = client.post(callback_url, json=payload, headers=headers, timeout=15)
-            if response.is_success:
-                logger.info(f"Sent webhook notification for job {job_id} to {callback_url} (Status: {response.status_code})")
-                return
-            problem = f"non-2xx response {response.status_code}"
-            retryable = response.status_code >= 500 or response.status_code == 429
-        except httpx.RequestError as e:
-            problem, retryable = f"request error: {e}", True
-        except Exception as e:
-            logger.exception(f"An unexpected error occurred sending the webhook for job {job_id}: {e}")
-            return
-        if not retryable or attempt == WEBHOOK_ATTEMPTS:
-            logger.error(f"Webhook for job {job_id} to {callback_url} failed after {attempt} attempt(s): {problem}")
-            return
-        logger.warning(f"Webhook for job {job_id} to {callback_url} failed ({problem}); retrying.")
-        time.sleep(2 ** attempt)
+    return _send_webhook_notification(job_id, app_config, base_url, SessionLocal)
 
 
 # --------------------------------------------------------------------------------
@@ -3273,26 +3213,6 @@ async def submit_image_ocr(request: Request, file: UploadFile = File(...), db: S
 # --------------------------------------------------------------------------------
 # --- API V1 ROUTES (for programmatic access)
 # --------------------------------------------------------------------------------
-def is_allowed_callback_url(url: str, allowed: List[str]) -> bool:
-    if not allowed:
-        return False
-    try:
-        parsed = urlparse(url)
-        if not parsed.scheme or not parsed.netloc:
-            return False
-        for a in allowed:
-            ap = urlparse(a)
-            if ap.scheme and ap.netloc:
-                if parsed.scheme == ap.scheme and parsed.netloc == ap.netloc:
-                    return True
-            else:
-                # support legacy prefix entries - keep fallback
-                if url.startswith(a):
-                    return True
-        return False
-    except Exception:
-        return False
-
 @app.get("/api/v1/ocr-languages")
 async def get_ocr_languages(user: dict = Depends(require_user_or_api)):
     """Installed Tesseract languages and the configured default."""

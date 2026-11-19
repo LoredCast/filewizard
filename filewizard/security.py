@@ -232,3 +232,45 @@ def build_csp(frame_ancestors: str) -> str:
         "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; "
         f"base-uri 'self'; form-action 'self'; frame-ancestors {frame_ancestors}"
     )
+
+
+def is_allowed_callback_url(url: str, allowed: List[str]) -> bool:
+    """
+    Validates a webhook callback_url against webhook_settings.allowed_callback_urls.
+    Requires http(s), matches scheme + host[:port], enforces path-boundary prefixes when
+    an allowed URL includes a path, and matches exact host[:port] for bare host entries.
+    """
+    if not url or not allowed:
+        return False
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return False
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    target_host = host_key(parsed.netloc)
+    target_path = parsed.path or "/"
+
+    for entry in allowed:
+        if not isinstance(entry, str) or not entry.strip():
+            continue
+        raw = entry.strip()
+        try:
+            ap = urlparse(raw)
+        except ValueError:
+            continue
+        if ap.scheme and ap.netloc:
+            if scheme != ap.scheme.lower() or target_host != host_key(ap.netloc):
+                continue
+            allowed_path = (ap.path or "").rstrip("/")
+            if not allowed_path:
+                return True
+            if target_path == allowed_path or target_path.startswith(allowed_path + "/"):
+                return True
+        else:
+            # Bare host[:port] entry (no scheme) must match the exact host, never a prefix like host.evil.com.
+            bare_host = host_key(raw.split("/", 1)[0])
+            if bare_host and target_host == bare_host:
+                return True
+    return False
