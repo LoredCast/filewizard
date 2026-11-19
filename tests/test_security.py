@@ -7,6 +7,8 @@ from fastapi.testclient import TestClient
 from starlette.datastructures import Headers
 
 from filewizard.security import (
+    RateLimiter,
+    check_free_disk_space,
     ensure_path_is_safe,
     is_allowed_callback_url,
     is_csrf_safe,
@@ -191,4 +193,43 @@ def test_callback_url_validation_and_webhook_delivery(tmp_path):
     assert len(calls) == 2
     assert calls[1]["headers"]["authorization"] == "Bearer tok-abc"
     assert calls[1]["json"]["download_url"] == "https://files.example.com/fw/download/doc_wh-1.pdf"
+
+
+def test_disk_space_guard_and_rate_limiter(tmp_path, load_app, monkeypatch):
+    # RateLimiter sliding window unit test
+    limiter = RateLimiter(max_requests=2, window_seconds=60)
+    assert limiter.check("1.2.3.4", now=100.0) == (True, 0)
+    assert limiter.check("1.2.3.4", now=101.0) == (True, 0)
+    allowed, retry = limiter.check("1.2.3.4", now=102.0)
+    assert allowed is False and retry >= 58
+    assert limiter.check("1.2.3.4", now=161.0) == (True, 0)
+    # Disabled when max_requests == 0
+    assert RateLimiter(0, 60).check("1.2.3.4") == (True, 0)
+
+    # Free disk space guard raises when below threshold
+    monkeypatch.setattr("filewizard.security.shutil.disk_usage", lambda _p: type("U", (), {"free": 100 * 1024 * 1024})())
+    with pytest.raises(RuntimeError, match="Insufficient free disk space"):
+        check_free_disk_space([tmp_path], 512)
+    check_free_disk_space([tmp_path], 0)  # disabled
+
+    # Integration: /upload/chunk returns 507 when disk is low
+    app_main, _ = load_app(local_only=True, extra_env={"MIN_FREE_DISK_MB": "512"})
+    with TestClient(app_main.app, base_url="http://testserver") as client:
+        resp = client.post(
+            "/upload/chunk",
+            data={"upload_id": "upload_12345678", "chunk_number": "0"},
+            files={"chunk": ("doc.txt", b"hello", "text/plain")},
+            headers={"Origin": "http://testserver"},
+        )
+        assert resp.status_code == 507
+
+    # Integration: /login returns 429 with Retry-After after RATE_LIMIT_AUTH_PER_MIN
+    app_oidc, _ = load_app(local_only=False, extra_env={"RATE_LIMIT_AUTH_PER_MIN": "2"})
+    with TestClient(app_oidc.app, base_url="http://testserver") as client:
+        assert client.get("/login", follow_redirects=False).status_code in (302, 307)
+        assert client.get("/login", follow_redirects=False).status_code in (302, 307)
+        limited = client.get("/login", follow_redirects=False)
+        assert limited.status_code == 429
+        assert int(limited.headers["retry-after"]) >= 1
+
 

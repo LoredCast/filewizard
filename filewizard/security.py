@@ -6,13 +6,18 @@ import mimetypes
 import os
 import re
 import shlex
+import shutil
+import threading
+import time
 import zipfile
+from collections import deque
 from pathlib import Path
 from string import Formatter
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from starlette.datastructures import Headers
+from starlette.requests import Request
 from werkzeug.utils import secure_filename
 
 logger = logging.getLogger(__name__)
@@ -40,6 +45,91 @@ def env_flag(name: str, default: bool = False) -> bool:
 
 def env_list(name: str) -> List[str]:
     return [v.strip() for v in os.environ.get(name, "").split(",") if v.strip()]
+
+
+def env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        logger.warning(f"Invalid integer for {name}={raw!r}; using default {default}.")
+        return default
+
+
+def check_free_disk_space(paths: List[Path], min_free_mb: int) -> None:
+    """Raises RuntimeError if free disk space on any target path is below min_free_mb."""
+    if min_free_mb <= 0:
+        return
+    min_bytes = min_free_mb * 1024 * 1024
+    checked_devices = set()
+    for path in paths:
+        try:
+            target = path if path.exists() else path.parent
+            dev = target.stat().st_dev
+            if dev in checked_devices:
+                continue
+            checked_devices.add(dev)
+            free_bytes = shutil.disk_usage(target).free
+        except OSError as exc:
+            logger.warning(f"Could not check free disk space for {path}: {exc}")
+            continue
+        if free_bytes < min_bytes:
+            free_mb = free_bytes / (1024 * 1024)
+            raise RuntimeError(
+                f"Insufficient free disk space ({free_mb:.0f} MB available; at least {min_free_mb} MB required)."
+            )
+
+
+def client_ip(request: Request) -> str:
+    """Returns the caller IP for rate limiting (first X-Forwarded-For hop, else socket peer)."""
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "unknown"
+
+
+class RateLimiter:
+    """Thread-safe in-memory sliding-window rate limiter (0 = disabled)."""
+
+    def __init__(self, max_requests: int, window_seconds: int = 60, max_keys: int = 10_000):
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.max_keys = max_keys
+        self._lock = threading.Lock()
+        self._hits: Dict[str, deque] = {}
+
+    def check(self, key: str, now: Optional[float] = None) -> Tuple[bool, int]:
+        """Returns (allowed, retry_after_seconds)."""
+        if self.max_requests <= 0:
+            return True, 0
+        ts = time.monotonic() if now is None else now
+        cutoff = ts - self.window_seconds
+        with self._lock:
+            bucket = self._hits.get(key)
+            if bucket is None:
+                if len(self._hits) >= self.max_keys:
+                    stale = [k for k, q in self._hits.items() if not q or q[-1] <= cutoff]
+                    for k in stale:
+                        del self._hits[k]
+                    if len(self._hits) >= self.max_keys:
+                        self._hits.pop(next(iter(self._hits)))
+                bucket = deque()
+                self._hits[key] = bucket
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= self.max_requests:
+                retry_after = max(1, int(self.window_seconds - (ts - bucket[0])) + 1)
+                return False, retry_after
+            bucket.append(ts)
+            return True, 0
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
 
 
 def ensure_path_is_safe(p: Path, allowed_bases: List[Path]) -> Path:

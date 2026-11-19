@@ -106,14 +106,18 @@ from filewizard.db import (
 from filewizard.security import (
     CSP_EXEMPT_PATHS,
     MAX_UPLOAD_CHUNKS,
+    RateLimiter,
     SAFE_METHODS,
     UPLOAD_ID_RE,
     ZIP_JUNK_RE,
     _OCR_LANG_RE,
     build_csp,
+    check_free_disk_space,
+    client_ip as _client_ip,
     csrf_allowed_hosts as _csrf_allowed_hosts_for,
     ensure_path_is_safe,
     env_flag as _env_flag,
+    env_int as _env_int,
     env_list as _env_list,
     get_file_extension,
     get_file_mime_type,
@@ -2876,11 +2880,36 @@ def check_oidc_availability():
     return not getattr(app.state, 'oidc_registration_failed', True)
 
 # --- FILE SAVING UTILITY ---
+MIN_FREE_DISK_MB = _env_int("MIN_FREE_DISK_MB", 512)
+RATE_LIMIT_AUTH_PER_MIN = _env_int("RATE_LIMIT_AUTH_PER_MIN", 30)
+RATE_LIMIT_API_PER_MIN = _env_int("RATE_LIMIT_API_PER_MIN", 120)
+_auth_rate_limiter = RateLimiter(RATE_LIMIT_AUTH_PER_MIN, window_seconds=60)
+_api_rate_limiter = RateLimiter(RATE_LIMIT_API_PER_MIN, window_seconds=60)
+
+
+def _enforce_disk_space() -> None:
+    try:
+        check_free_disk_space([PATHS.UPLOADS_DIR, PATHS.PROCESSED_DIR], MIN_FREE_DISK_MB)
+    except RuntimeError as e:
+        raise HTTPException(status_code=status.HTTP_507_INSUFFICIENT_STORAGE, detail=str(e))
+
+
+def _enforce_rate_limit(limiter: RateLimiter, request: Request) -> None:
+    allowed, retry_after = limiter.check(_client_ip(request))
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Please try again shortly.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 async def save_upload_file(upload_file: UploadFile, destination: Path) -> int:
     """
     Saves an uploaded file to a destination, handling size limits and validating file type.
     This function is used by both the simple API and the legacy direct-upload routes.
     """
+    _enforce_disk_space()
     max_size = APP_CONFIG.get("app_settings", {}).get("max_file_size_bytes", 100 * 1024 * 1024)
     
     # Validate file type before processing
@@ -2940,6 +2969,7 @@ async def upload_chunk(
     temp_dir = chunk_dir_for(user, upload_id)
     if not 0 <= chunk_number < MAX_UPLOAD_CHUNKS:
         raise HTTPException(status_code=400, detail="Invalid chunk_number.")
+    _enforce_disk_space()
     chunk_path = temp_dir / f"{chunk_number}.chunk"
     max_size = _max_upload_bytes()
 
@@ -3244,6 +3274,7 @@ async def api_process_file(
     Requires bearer token authentication unless in LOCAL_ONLY_MODE.
     """
     webhook_config = APP_CONFIG.get("webhook_settings", {})
+    _enforce_rate_limit(_api_rate_limiter, request)
     if not webhook_config.get("enabled", False):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Webhook processing is disabled on the server.")
 
@@ -3364,6 +3395,7 @@ async def api_finalize_upload(
 if not LOCAL_ONLY_MODE:
     @app.get('/login')
     async def login(request: Request):
+        _enforce_rate_limit(_auth_rate_limiter, request)
         if not check_oidc_availability():
             logger.warning("OIDC not available, redirecting to home with error")
             return RedirectResponse(url='/?error=auth_not_configured')
@@ -3372,6 +3404,7 @@ if not LOCAL_ONLY_MODE:
 
     @app.get('/auth')
     async def auth(request: Request):
+        _enforce_rate_limit(_auth_rate_limiter, request)
         if not check_oidc_availability():
             logger.warning("OIDC not available for authentication")
             raise HTTPException(status_code=401, detail="Authentication system is not properly configured")
@@ -3443,6 +3476,7 @@ if not LOCAL_ONLY_MODE:
 # This is for reverse proxies that use forward auth
 @app.get("/api/authz/forward-auth")
 async def forward_auth(request: Request):
+    _enforce_rate_limit(_auth_rate_limiter, request)
     if LOCAL_ONLY_MODE:
         raise HTTPException(status_code=404, detail="Not available in LOCAL_ONLY mode.")
     if not check_oidc_availability():
