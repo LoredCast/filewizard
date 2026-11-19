@@ -231,6 +231,44 @@
             <p class="field-description">Only administrators can view or change the application configuration.</p>
             {% endif %}
 
+            <div id="api-keys-section" class="settings-group">
+                <h2>API Keys</h2>
+                <p class="field-description">
+                    Create revocable API keys for headless automation (such as n8n, curl, or scripts) without managing short-lived OIDC access tokens.
+                    Send a key in the <code>Authorization: Bearer fw_...</code> or <code>X-API-Key: fw_...</code> header.
+                </p>
+                <form id="api-key-create-form" class="api-key-create-form">
+                    <input type="text" id="api-key-name" class="form-input" placeholder="Key label (e.g. n8n automation)" maxlength="80" required>
+                    <button type="submit" id="create-api-key-btn" class="button-primary">Create API Key</button>
+                </form>
+                <div id="api-key-status" class="save-status" aria-live="polite"></div>
+
+                <div id="new-api-key-box" class="new-api-key-box hidden" role="status">
+                    <p class="new-api-key-warning">Copy this API key now &mdash; it will not be shown again.</p>
+                    <div class="new-api-key-row">
+                        <code id="new-api-key-value" class="new-api-key-value"></code>
+                        <button type="button" id="copy-api-key-btn" class="button-secondary">Copy</button>
+                    </div>
+                </div>
+
+                <div class="api-keys-table-wrap">
+                    <table id="api-keys-table" class="api-keys-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Key</th>
+                                <th>Created</th>
+                                <th>Last Used</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="api-keys-tbody">
+                            <tr><td colspan="5" class="api-keys-empty">Loading API keys...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             <div id="history-management" class="settings-group">
                 <h2>History Management</h2>
                  <p class="field-description">These actions are irreversible. Please be certain before proceeding.</p>

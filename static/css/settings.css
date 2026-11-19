@@ -199,8 +199,96 @@
     background-color: #ff8f8f;
 }
 
+.button-secondary {
+    background-color: var(--secondary-color);
+    color: var(--text-color);
+    border: 1px solid var(--border-color);
+    padding: 0.55rem 1.1rem;
+    font-weight: 500;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+    white-space: nowrap;
+}
+.button-secondary:hover {
+    background-color: var(--primary-hover);
+    border-color: var(--primary-color);
+}
+.button-small {
+    padding: 0.35rem 0.75rem;
+    font-size: 0.85rem;
+}
+
+.api-key-create-form {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    margin-bottom: 0.75rem;
+}
+.api-key-create-form .form-input {
+    flex: 1;
+}
+.new-api-key-box {
+    border: 1px solid var(--primary-color);
+    background-color: rgba(0, 180, 255, 0.08);
+    border-radius: 6px;
+    padding: 0.9rem 1rem;
+    margin: 0.75rem 0 1rem 0;
+}
+.new-api-key-warning {
+    margin: 0 0 0.5rem 0;
+    font-size: 0.9rem;
+    color: var(--primary-color);
+    font-weight: 500;
+}
+.new-api-key-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+.new-api-key-value {
+    flex: 1;
+    word-break: break-all;
+    background-color: rgba(0, 0, 0, 0.35);
+    padding: 0.5rem 0.75rem;
+    border-radius: 4px;
+    font-family: Consolas, 'Courier New', Courier, monospace;
+    font-size: 0.9rem;
+}
+.api-keys-table-wrap {
+    overflow-x: auto;
+    margin-top: 0.75rem;
+}
+.api-keys-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+}
+.api-keys-table th,
+.api-keys-table td {
+    text-align: left;
+    padding: 0.6rem 0.5rem;
+    border-bottom: 1px solid var(--divider-color);
+}
+.api-keys-table th {
+    color: var(--muted-text);
+    font-weight: 600;
+}
+.api-keys-empty {
+    color: var(--muted-text);
+    text-align: center;
+}
+.api-key-actions-cell {
+    text-align: right;
+}
+
 /* Responsive adjustments */
 @media (max-width: 768px) {
+    .api-key-create-form {
+        flex-direction: column;
+        align-items: stretch;
+    }
     .danger-action {
         flex-direction: column;
         align-items: flex-start;

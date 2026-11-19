@@ -1,13 +1,33 @@
-"""OIDC configuration, PKCE, session compaction, and user authorization helpers."""
+"""OIDC configuration, PKCE, session compaction, API keys, and user authorization helpers."""
 
+import hashlib
 import json
 import logging
-from typing import Any, Optional
+import secrets
+from typing import Any, Optional, Tuple
 from urllib.parse import urlparse
 
 from starlette.requests import Request
 
 logger = logging.getLogger(__name__)
+
+API_KEY_PREFIX = "fw_"
+
+
+def hash_api_key(raw_key: str) -> str:
+    """Returns the SHA-256 hex digest of an API key (only the hash is persisted)."""
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def is_api_key_token(token: Optional[str]) -> bool:
+    """True when a credential looks like a FileWizard-issued API key."""
+    return isinstance(token, str) and token.startswith(API_KEY_PREFIX) and len(token) >= 16
+
+
+def generate_api_key() -> Tuple[str, str, str]:
+    """Generates (raw_key, display_prefix, sha256_hex) with 256 bits of entropy."""
+    raw_key = f"{API_KEY_PREFIX}{secrets.token_urlsafe(32)}"
+    return raw_key, raw_key[:12], hash_api_key(raw_key)
 
 # Untouched example values from older settings.default.yml files must not be treated
 # as a real OIDC provider now that client_secret is optional for PKCE public clients.

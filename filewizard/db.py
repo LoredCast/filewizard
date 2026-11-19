@@ -131,6 +131,111 @@ class JobStatusRequest(BaseModel):
     job_ids: List[str]
 
 
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+    id = Column(String, primary_key=True, index=True)
+    user_id = Column(String, index=True, nullable=False)
+    user_email = Column(String, nullable=True)
+    name = Column(String, nullable=False)
+    key_prefix = Column(String, nullable=False)
+    key_hash = Column(String, unique=True, index=True, nullable=False)
+    created_at = Column(DateTime, default=_utc_now_naive)
+    last_used_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("ix_api_keys_user_created", "user_id", "created_at"),
+    )
+
+
+class ApiKeyCreate(BaseModel):
+    name: str
+
+
+class ApiKeySchema(BaseModel):
+    id: str
+    name: str
+    key_prefix: str
+    created_at: datetime
+    last_used_at: Optional[datetime] = None
+    revoked_at: Optional[datetime] = None
+    model_config = ConfigDict(from_attributes=True)
+
+    @field_serializer("created_at", "last_used_at", "revoked_at")
+    def serialize_optional_dt(self, dt: Optional[datetime], _info):
+        if dt is None:
+            return None
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return dt.isoformat() + "Z"
+
+
+class ApiKeyCreatedSchema(ApiKeySchema):
+    api_key: str
+
+
+def create_api_key(
+    db: Session,
+    *,
+    key_id: str,
+    user_id: str,
+    user_email: Optional[str],
+    name: str,
+    key_prefix: str,
+    key_hash: str,
+) -> ApiKey:
+    row = ApiKey(
+        id=key_id,
+        user_id=user_id,
+        user_email=user_email,
+        name=name,
+        key_prefix=key_prefix,
+        key_hash=key_hash,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def list_api_keys(db: Session, user_id: str, include_revoked: bool = False) -> List[ApiKey]:
+    query = db.query(ApiKey).filter(ApiKey.user_id == user_id)
+    if not include_revoked:
+        query = query.filter(ApiKey.revoked_at.is_(None))
+    return query.order_by(ApiKey.created_at.desc()).all()
+
+
+def revoke_api_key(db: Session, key_id: str, user_id: str) -> Optional[ApiKey]:
+    row = (
+        db.query(ApiKey)
+        .filter(ApiKey.id == key_id, ApiKey.user_id == user_id, ApiKey.revoked_at.is_(None))
+        .first()
+    )
+    if not row:
+        return None
+    row.revoked_at = _utc_now_naive()
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def get_active_api_key_by_hash(db: Session, key_hash: str) -> Optional[ApiKey]:
+    return (
+        db.query(ApiKey)
+        .filter(ApiKey.key_hash == key_hash, ApiKey.revoked_at.is_(None))
+        .first()
+    )
+
+
+def touch_api_key_last_used(db: Session, api_key: ApiKey, min_interval_seconds: int = 60) -> None:
+    """Updates last_used_at at most once per min_interval_seconds to avoid write contention."""
+    now = _utc_now_naive()
+    if api_key.last_used_at and (now - api_key.last_used_at).total_seconds() < min_interval_seconds:
+        return
+    api_key.last_used_at = now
+    db.commit()
+
+
 def get_job(db: Session, job_id: str) -> Optional[Job]:
     return db.query(Job).filter(Job.id == job_id).first()
 

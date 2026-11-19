@@ -79,6 +79,8 @@ from filewizard.auth import (
     compact_session_user,
     external_url as _external_url,
     fit_session_id_token,
+    hash_api_key,
+    is_api_key_token,
     is_user_admin as _is_user_admin,
     is_user_allowed as _is_user_allowed,
     merge_oidc_user_claims,
@@ -89,6 +91,7 @@ from filewizard.auth import (
     verified_email as _verified_email,
 )
 from filewizard.db import (
+    ApiKey,
     Base,
     FinalizeUploadPayload,
     Job,
@@ -98,9 +101,11 @@ from filewizard.db import (
     JobStatusRequest,
     create_engine_and_session,
     create_job,
+    get_active_api_key_by_hash,
     get_job,
     get_jobs,
     mark_job_as_completed,
+    touch_api_key_last_used,
     update_job_status,
 )
 from filewizard.security import (
@@ -149,6 +154,7 @@ from filewizard.webhooks import (
     send_webhook_notification as _send_webhook_notification,
 )
 from filewizard.routes import (
+    build_api_keys_router,
     build_auth_router,
     build_jobs_router,
     build_settings_router,
@@ -2556,8 +2562,9 @@ async def lifespan(app: FastAPI):
             with engine.begin() as conn:
                 Base.metadata.create_all(bind=conn)
                 # create_all() skips tables that already exist, including their new indexes.
-                for index in Job.__table__.indexes:
-                    index.create(bind=conn, checkfirst=True)
+                for table in (Job.__table__, ApiKey.__table__):
+                    for index in table.indexes:
+                        index.create(bind=conn, checkfirst=True)
             logger.info("Database tables ensured (create_all succeeded).")
             break
         except OperationalError as oe:
@@ -2701,7 +2708,7 @@ if CORS_ALLOWED_ORIGINS:
         CORSMiddleware,
         allow_origins=CORS_ALLOWED_ORIGINS,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
 
@@ -2823,7 +2830,7 @@ templates = Jinja2Templates(directory=str(PATHS.BASE_DIR / "templates"))
 templates.env.globals["static_version"] = _static_files_version(PATHS.BASE_DIR / "static")
 
 # --- AUTH & USER HELPERS ---
-http_bearer = HTTPBearer()
+http_bearer = HTTPBearer(auto_error=False)
 
 LOCAL_USER = {'sub': 'local_user', 'email': 'local@user.com', 'name': 'Local User'}
 
@@ -2842,7 +2849,34 @@ def get_current_user(request: Request):
     return user
 
 
+def _user_from_api_key(raw_key: str) -> dict:
+    db = SessionLocal()
+    try:
+        row = get_active_api_key_by_hash(db, hash_api_key(raw_key))
+        if not row:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or revoked API key.")
+        user = {"sub": row.user_id, "name": row.user_email or row.user_id}
+        if row.user_email:
+            user["email"] = row.user_email
+            user["email_verified"] = True
+        if not is_user_allowed(user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account is not allowed to use this service.",
+            )
+        try:
+            touch_api_key_last_used(db, row)
+        except Exception:
+            db.rollback()
+            logger.debug("Could not update last_used_at for API key %s", row.id, exc_info=True)
+        return user
+    finally:
+        db.close()
+
+
 async def _user_from_bearer_token(token: str) -> dict:
+    if is_api_key_token(token):
+        return _user_from_api_key(token)
     if not check_oidc_availability():
         logger.warning("OIDC not available for API authentication")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication system is not properly configured")
@@ -2856,21 +2890,27 @@ async def _user_from_bearer_token(token: str) -> dict:
     return user
 
 
-async def require_api_user(request: Request, creds: HTTPAuthorizationCredentials = Depends(http_bearer)):
-    """Dependency for API routes requiring OIDC bearer token authentication."""
+async def require_api_user(request: Request, creds: Optional[HTTPAuthorizationCredentials] = Depends(http_bearer)):
+    """Dependency for API routes accepting a scoped API key (X-API-Key / Bearer fw_...) or OIDC bearer token."""
     if LOCAL_ONLY_MODE:
         # Same identity as the UI, so API jobs show up in the history and their downloads work.
         return LOCAL_USER
-    if not creds:
+    x_api_key = (request.headers.get("x-api-key") or "").strip()
+    if x_api_key:
+        return _user_from_api_key(x_api_key)
+    if not creds or not creds.credentials.strip():
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
-    return await _user_from_bearer_token(creds.credentials)
+    return await _user_from_bearer_token(creds.credentials.strip())
 
 
 async def require_user_or_api(request: Request):
-    """Accepts a browser session or, for API clients, an OIDC bearer token."""
+    """Accepts a browser session, an X-API-Key header, or an Authorization Bearer API key / OIDC token."""
     user = get_current_user(request)
     if user:
         return user
+    x_api_key = (request.headers.get("x-api-key") or "").strip()
+    if x_api_key:
+        return _user_from_api_key(x_api_key)
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() == "bearer" and token.strip():
         return await _user_from_bearer_token(token.strip())
@@ -3497,6 +3537,14 @@ app.include_router(
         require_user=require_user,
         require_user_or_api=require_user_or_api,
         get_paths=lambda: PATHS,
+    )
+)
+
+app.include_router(
+    build_api_keys_router(
+        get_db=get_db,
+        require_user=require_user,
+        enforce_api_rate_limit=lambda request: _enforce_rate_limit(_api_rate_limiter, request),
     )
 )
 
