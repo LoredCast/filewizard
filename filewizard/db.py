@@ -116,6 +116,7 @@ class FinalizeUploadPayload(BaseModel):
     total_chunks: int
     task_type: str
     model_size: str = ""
+    language: str = ""  # Optional ISO 639 code for Whisper (blank/'auto' = auto-detect)
     model_name: str = ""
     output_format: str = ""
     generate_timestamps: bool = False

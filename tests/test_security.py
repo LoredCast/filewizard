@@ -20,6 +20,7 @@ from filewizard.security import (
     validate_and_build_command,
     validate_file_type,
     validate_tts_model_name,
+    validate_whisper_language,
 )
 from filewizard.db import Base, JobCreate, create_engine_and_session, create_job, mark_job_as_completed
 from filewizard.webhooks import build_download_url, send_webhook_notification
@@ -231,5 +232,45 @@ def test_disk_space_guard_and_rate_limiter(tmp_path, load_app, monkeypatch):
         limited = client.get("/login", follow_redirects=False)
         assert limited.status_code == 429
         assert int(limited.headers["retry-after"]) >= 1
+
+
+def test_whisper_language_validation_and_ui_controls(load_app, monkeypatch):
+    assert validate_whisper_language(None) is None
+    assert validate_whisper_language("") is None
+    assert validate_whisper_language("AUTO") is None
+    assert validate_whisper_language("DE") == "de"
+    assert validate_whisper_language("yue") == "yue"
+    for bad in ("en-US", "english", "../en", "1", "a"):
+        with pytest.raises(ValueError, match="Invalid transcription language"):
+            validate_whisper_language(bad)
+
+    app_main, _ = load_app(local_only=True)
+    dispatched = []
+    monkeypatch.setattr(app_main, "run_transcription_task", lambda *args, **kwargs: dispatched.append((args, kwargs)))
+
+    with TestClient(app_main.app, base_url="http://testserver") as client:
+        html = client.get("/").text
+        assert 'id="main-whisper-language-select"' in html
+        assert 'id="dialog-ocr-view"' in html
+        assert 'id="dialog-transcribe-view"' in html
+        assert 'id="dialog-whisper-language-select"' in html
+
+        bad_resp = client.post(
+            "/transcribe-audio",
+            data={"model_size": "base", "language": "invalid-lang"},
+            files={"file": ("clip.mp3", b"audio", "audio/mpeg")},
+            headers={"Origin": "http://testserver"},
+        )
+        assert bad_resp.status_code == 400
+
+        ok_resp = client.post(
+            "/transcribe-audio",
+            data={"model_size": "base", "language": "DE"},
+            files={"file": ("clip.mp3", b"audio", "audio/mpeg")},
+            headers={"Origin": "http://testserver"},
+        )
+        assert ok_resp.status_code == 202
+        assert len(dispatched) == 1
+        assert dispatched[0][1]["language"] == "de"
 
 

@@ -28,6 +28,7 @@ MAX_UPLOAD_CHUNKS = 100_000
 ZIP_JUNK_RE = re.compile(r"(^|/)(__MACOSX/|\._|\.DS_Store$|Thumbs\.db$)")
 _TTS_NAME_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _OCR_LANG_RE = re.compile(r"^[A-Za-z0-9_]{2,32}$")
+_WHISPER_LANG_RE = re.compile(r"^[a-z]{2,3}$")
 
 ALLOWED_COMMAND_VARS = frozenset({
     "input", "output", "output_dir", "output_ext", "quality", "speed", "preset",
@@ -215,6 +216,20 @@ def resolve_whisper_model(model_size: Optional[str], whisper_settings: dict) -> 
     if model_size not in allowed:
         raise ValueError(f"Invalid model size '{model_size}'. Allowed: {', '.join(allowed)}")
     return model_size
+
+
+def validate_whisper_language(language: Optional[str]) -> Optional[str]:
+    """Validates an optional ISO 639-1/2 Whisper language code; blank or 'auto' returns None (auto-detect)."""
+    if language is None:
+        return None
+    cleaned = str(language).strip().lower()
+    if cleaned in ("", "auto"):
+        return None
+    if _WHISPER_LANG_RE.fullmatch(cleaned):
+        return cleaned
+    raise ValueError(
+        f"Invalid transcription language '{language}'. Use a 2-3 letter ISO 639 code (e.g. 'en', 'de', 'es') or leave empty for auto-detect."
+    )
 
 
 def validate_tts_model_name(model_name: Optional[str]) -> str:

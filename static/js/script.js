@@ -51,6 +51,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const mainFileName = document.getElementById('main-file-name');
     const mainOutputFormatSelect = document.getElementById('main-output-format-select');
     const mainModelSizeSelect = document.getElementById('main-model-size-select');
+    const mainWhisperLanguageSelect = document.getElementById('main-whisper-language-select');
     const mainTtsModelSelect = document.getElementById('main-tts-model-select');
     const mainOcrLanguageSelect = document.getElementById('main-ocr-language-select');
     const startConversionBtn = document.getElementById('start-conversion-btn');
@@ -69,6 +70,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const dialogFileCount = document.getElementById('dialog-file-count');
     const dialogInitialView = document.getElementById('dialog-initial-actions');
     const dialogConvertView = document.getElementById('dialog-convert-view');
+    const dialogOcrView = document.getElementById('dialog-ocr-view');
+    const dialogTranscribeView = document.getElementById('dialog-transcribe-view');
     const dialogTtsView = document.getElementById('dialog-tts-view');
     const dialogConvertBtn = document.getElementById('dialog-action-convert');
     const dialogOcrBtn = document.getElementById('dialog-action-ocr');
@@ -76,19 +79,32 @@ document.addEventListener('DOMContentLoaded', () => {
     const dialogTtsBtn = document.getElementById('dialog-action-tts');
     const dialogCancelBtn = document.getElementById('dialog-action-cancel');
     const dialogStartConversionBtn = document.getElementById('dialog-start-conversion');
+    const dialogStartOcrBtn = document.getElementById('dialog-start-ocr');
+    const dialogStartTranscriptionBtn = document.getElementById('dialog-start-transcription');
     const dialogStartTtsBtn = document.getElementById('dialog-start-tts');
     const dialogBackBtn = document.getElementById('dialog-back');
+    const dialogBackOcrBtn = document.getElementById('dialog-back-ocr');
+    const dialogBackTranscribeBtn = document.getElementById('dialog-back-transcribe');
     const dialogBackTtsBtn = document.getElementById('dialog-back-tts');
     const dialogOutputFormatSelect = document.getElementById('dialog-output-format-select');
+    const dialogOcrLanguageSelect = document.getElementById('dialog-ocr-language-select');
+    const dialogModelSizeSelect = document.getElementById('dialog-model-size-select');
+    const dialogWhisperLanguageSelect = document.getElementById('dialog-whisper-language-select');
     const dialogTtsModelSelect = document.getElementById('dialog-tts-model-select');
 
     // --- State Variables ---
     let conversionChoices = null;
     let transcriptionChoices = null;
+    let whisperLanguageChoices = null;
     let ttsChoices = null;
     let ocrLanguageChoices = null;
     let dialogConversionChoices = null;
+    let dialogOcrLanguageChoices = null;
+    let dialogModelSizeChoices = null;
+    let dialogWhisperLanguageChoices = null;
     let dialogTtsChoices = null;
+    let ocrLanguagesCache = [];
+    let ocrDefaultLanguages = ['eng'];
     let ttsModelsCache = [];
     let stagedFiles = null;
     let sessionExpired = false;
@@ -639,6 +655,7 @@ document.addEventListener('DOMContentLoaded', () => {
             options.output_format = selectedFormat;
         } else if (taskType === 'transcription') {
             options.model_size = transcriptionChoices.getValue(true);
+            options.language = whisperLanguageChoices ? whisperLanguageChoices.getValue(true) : (mainWhisperLanguageSelect ? mainWhisperLanguageSelect.value : '');
             options.generate_timestamps = document.getElementById('main-timestamps-checkbox').checked;
         } else if (taskType === 'tts') {
             const selectedModel = ttsChoices.getValue(true);
@@ -716,6 +733,14 @@ document.addEventListener('DOMContentLoaded', () => {
         choices.setChoices(formatChoicesForFiles(files), 'value', 'label', true);
     }
 
+    function showDialogView(viewName) {
+        dialogInitialView.style.display = viewName === 'initial' ? 'grid' : 'none';
+        dialogConvertView.style.display = viewName === 'convert' ? 'block' : 'none';
+        if (dialogOcrView) dialogOcrView.style.display = viewName === 'ocr' ? 'block' : 'none';
+        if (dialogTranscribeView) dialogTranscribeView.style.display = viewName === 'transcribe' ? 'block' : 'none';
+        dialogTtsView.style.display = viewName === 'tts' ? 'block' : 'none';
+    }
+
     function showActionDialog() {
         dialogFileCount.textContent = stagedFiles.length;
 
@@ -723,12 +748,44 @@ document.addEventListener('DOMContentLoaded', () => {
         dialogConversionChoices = new Choices(dialogOutputFormatSelect, { searchEnabled: true, itemSelectText: 'Select', shouldSort: false, placeholder: true, placeholderValue: 'Select a format...' });
         setFormatChoices(dialogConversionChoices, stagedFiles);
 
+        if (dialogOcrLanguageSelect) {
+            if (dialogOcrLanguageChoices) dialogOcrLanguageChoices.destroy();
+            dialogOcrLanguageChoices = new Choices(dialogOcrLanguageSelect, { removeItemButton: true, searchEnabled: true, itemSelectText: '', shouldSort: true, placeholder: true, placeholderValue: 'Server default' });
+            const currentOcr = selectedOcrLanguage().split('+').filter(Boolean);
+            const activeOcr = currentOcr.length > 0 ? currentOcr : ocrDefaultLanguages;
+            dialogOcrLanguageChoices.setChoices(
+                ocrLanguagesCache.map(lang => ({ value: lang, label: lang, selected: activeOcr.includes(lang) })),
+                'value', 'label', true
+            );
+        }
+
+        if (dialogModelSizeSelect) {
+            if (dialogModelSizeChoices) dialogModelSizeChoices.destroy();
+            const currentModel = transcriptionChoices ? transcriptionChoices.getValue(true) : mainModelSizeSelect.value;
+            if (currentModel) dialogModelSizeSelect.value = currentModel;
+            dialogModelSizeChoices = new Choices(dialogModelSizeSelect, { searchEnabled: false, shouldSort: false, itemSelectText: '' });
+            if (currentModel) dialogModelSizeChoices.setChoiceByValue(currentModel);
+        }
+
+        if (dialogWhisperLanguageSelect) {
+            if (dialogWhisperLanguageChoices) dialogWhisperLanguageChoices.destroy();
+            const currentLang = whisperLanguageChoices ? whisperLanguageChoices.getValue(true) : (mainWhisperLanguageSelect ? mainWhisperLanguageSelect.value : '');
+            dialogWhisperLanguageSelect.value = currentLang || '';
+            dialogWhisperLanguageChoices = new Choices(dialogWhisperLanguageSelect, { searchEnabled: true, shouldSort: false, itemSelectText: '' });
+            dialogWhisperLanguageChoices.setChoiceByValue(currentLang || '');
+        }
+
+        const mainTs = document.getElementById('main-timestamps-checkbox');
+        const dialogTs = document.getElementById('dialog-timestamps-checkbox');
+        if (mainTs && dialogTs) dialogTs.checked = mainTs.checked;
+
         if (dialogTtsChoices) dialogTtsChoices.destroy();
         dialogTtsChoices = new Choices(dialogTtsModelSelect, { searchEnabled: true, itemSelectText: 'Select', shouldSort: false, placeholder: true, placeholderValue: 'Select a voice...' });
         dialogTtsChoices.setChoices(ttsModelsCache, 'value', 'label', true);
-        dialogInitialView.style.display = 'grid';
-        dialogConvertView.style.display = 'none';
-        dialogTtsView.style.display = 'none';
+        const currentVoice = ttsChoices ? ttsChoices.getValue(true) : '';
+        if (currentVoice) dialogTtsChoices.setChoiceByValue(currentVoice);
+
+        showDialogView('initial');
         actionDialog.classList.add('visible');
     }
 
@@ -736,6 +793,9 @@ document.addEventListener('DOMContentLoaded', () => {
         actionDialog.classList.remove('visible');
         stagedFiles = null;
         if (dialogConversionChoices) { dialogConversionChoices.destroy(); dialogConversionChoices = null; }
+        if (dialogOcrLanguageChoices) { dialogOcrLanguageChoices.destroy(); dialogOcrLanguageChoices = null; }
+        if (dialogModelSizeChoices) { dialogModelSizeChoices.destroy(); dialogModelSizeChoices = null; }
+        if (dialogWhisperLanguageChoices) { dialogWhisperLanguageChoices.destroy(); dialogWhisperLanguageChoices = null; }
         if (dialogTtsChoices) { dialogTtsChoices.destroy(); dialogTtsChoices = null; }
     }
 
@@ -747,30 +807,37 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!selectedFormat) return alert('Please select a format to convert to.');
             options.output_format = selectedFormat;
         } else if (action === 'transcription') {
-            options.model_size = transcriptionChoices ? transcriptionChoices.getValue(true) : mainModelSizeSelect.value;
+            options.model_size = dialogModelSizeChoices ? dialogModelSizeChoices.getValue(true) : (transcriptionChoices ? transcriptionChoices.getValue(true) : mainModelSizeSelect.value);
+            options.language = dialogWhisperLanguageChoices ? dialogWhisperLanguageChoices.getValue(true) : '';
             options.generate_timestamps = document.getElementById('dialog-timestamps-checkbox').checked;
         } else if (action === 'tts') {
             const selectedModel = dialogTtsChoices.getValue(true);
             if (!selectedModel) return alert('Please select a voice model.');
             options.model_name = selectedModel;
         } else if (action === 'ocr') {
-            options.ocr_language = selectedOcrLanguage();
+            options.ocr_language = selectedOcrLanguageFrom(dialogOcrLanguageChoices) || selectedOcrLanguage();
         }
         stagedFiles.forEach(file => queueUpload(file, action, options));
         closeActionDialog();
     }
 
-    // "eng+spa" style Tesseract spec from the language picker ("" = server default).
-    function selectedOcrLanguage() {
-        const values = ocrLanguageChoices ? ocrLanguageChoices.getValue(true) : [];
+    // "eng+spa" style Tesseract spec from a language picker ("" = server default).
+    function selectedOcrLanguageFrom(choicesInstance) {
+        const values = choicesInstance ? choicesInstance.getValue(true) : [];
         return (Array.isArray(values) ? values : [values]).filter(Boolean).join('+');
+    }
+
+    function selectedOcrLanguage() {
+        return selectedOcrLanguageFrom(ocrLanguageChoices);
     }
 
     async function loadOcrLanguages() {
         try {
             const data = await authFetch('/api/v1/ocr-languages').then(res => res.json());
-            const defaults = String(data.default || 'eng').split('+');
-            const choices = (data.languages || []).map(lang => ({ value: lang, label: lang, selected: defaults.includes(lang) }));
+            const defaults = String(data.default || 'eng').split('+').filter(Boolean);
+            ocrLanguagesCache = data.languages || [];
+            ocrDefaultLanguages = defaults;
+            const choices = ocrLanguagesCache.map(lang => ({ value: lang, label: lang, selected: defaults.includes(lang) }));
             if (ocrLanguageChoices) ocrLanguageChoices.setChoices(choices, 'value', 'label', true);
         } catch (error) {
             console.error("Couldn't load OCR languages:", error);
@@ -815,6 +882,9 @@ document.addEventListener('DOMContentLoaded', () => {
         conversionChoices.setChoices(allFormatChoices(), 'value', 'label', true);
 
         transcriptionChoices = new Choices(mainModelSizeSelect, { searchEnabled: false, shouldSort: false, itemSelectText: '' });
+        if (mainWhisperLanguageSelect) {
+            whisperLanguageChoices = new Choices(mainWhisperLanguageSelect, { searchEnabled: true, shouldSort: false, itemSelectText: '' });
+        }
 
         ttsChoices = new Choices(mainTtsModelSelect, { searchEnabled: true, itemSelectText: 'Select', shouldSort: false, placeholder: true, placeholderValue: 'Select voice...' });
         loadTtsModels();
@@ -1047,14 +1117,18 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         // Dialog listeners
-        dialogConvertBtn.addEventListener('click', () => { dialogInitialView.style.display = 'none'; dialogConvertView.style.display = 'block'; });
-        dialogTtsBtn.addEventListener('click', () => { dialogInitialView.style.display = 'none'; dialogTtsView.style.display = 'block'; });
-        dialogBackBtn.addEventListener('click', () => { dialogInitialView.style.display = 'grid'; dialogConvertView.style.display = 'none'; });
-        dialogBackTtsBtn.addEventListener('click', () => { dialogInitialView.style.display = 'grid'; dialogTtsView.style.display = 'none'; });
+        dialogConvertBtn.addEventListener('click', () => showDialogView('convert'));
+        dialogOcrBtn.addEventListener('click', () => showDialogView('ocr'));
+        dialogTranscribeBtn.addEventListener('click', () => showDialogView('transcribe'));
+        dialogTtsBtn.addEventListener('click', () => showDialogView('tts'));
+        dialogBackBtn.addEventListener('click', () => showDialogView('initial'));
+        if (dialogBackOcrBtn) dialogBackOcrBtn.addEventListener('click', () => showDialogView('initial'));
+        if (dialogBackTranscribeBtn) dialogBackTranscribeBtn.addEventListener('click', () => showDialogView('initial'));
+        dialogBackTtsBtn.addEventListener('click', () => showDialogView('initial'));
         dialogStartConversionBtn.addEventListener('click', () => handleDialogAction('conversion'));
+        if (dialogStartOcrBtn) dialogStartOcrBtn.addEventListener('click', () => handleDialogAction('ocr'));
+        if (dialogStartTranscriptionBtn) dialogStartTranscriptionBtn.addEventListener('click', () => handleDialogAction('transcription'));
         dialogStartTtsBtn.addEventListener('click', () => handleDialogAction('tts'));
-        dialogOcrBtn.addEventListener('click', () => handleDialogAction('ocr'));
-        dialogTranscribeBtn.addEventListener('click', () => handleDialogAction('transcription'));
         dialogCancelBtn.addEventListener('click', closeActionDialog);
         document.addEventListener('keydown', e => {
             if (e.key === 'Escape' && actionDialog.classList.contains('visible')) closeActionDialog();

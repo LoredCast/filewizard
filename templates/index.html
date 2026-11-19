@@ -84,6 +84,14 @@
                                     </select>
                                 </div>
                                 <div class="form-control">
+                                    <label for="main-whisper-language-select">Language</label>
+                                    <select name="language" id="main-whisper-language-select">
+                                        {% for code, label in whisper_languages %}
+                                        <option value="{{ code }}">{{ label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="form-control">
                                     <label class="checkbox-label" for="main-timestamps-checkbox">
                                         <input type="checkbox" id="main-timestamps-checkbox" name="timestamps">
                                         <span>Generate Timestamps</span>
@@ -148,12 +156,6 @@
                 <button id="dialog-action-convert">Convert</button>
                 <button id="dialog-action-ocr">OCR</button>
                 <button id="dialog-action-transcribe">Transcribe</button>
-                <div class="form-control">
-                    <label class="checkbox-label" for="dialog-timestamps-checkbox">
-                        <input type="checkbox" id="dialog-timestamps-checkbox" name="timestamps">
-                        <span>Generate Timestamps</span>
-                    </label>
-                </div>
                 <button id="dialog-action-tts">Synthesize Speech</button>
             </div>
             
@@ -165,6 +167,46 @@
                 <div class="dialog-actions">
                     <button id="dialog-start-conversion">Start Conversion</button>
                     <button id="dialog-back" class="dialog-secondary-action">Back</button>
+                </div>
+            </div>
+
+            <div id="dialog-ocr-view" style="display: none;">
+                <div class="form-control" style="text-align: left; margin-bottom: 1rem;">
+                    <label for="dialog-ocr-language-select">Document Language</label>
+                    <select id="dialog-ocr-language-select" multiple></select>
+                </div>
+                <div class="dialog-actions">
+                    <button id="dialog-start-ocr">Start OCR</button>
+                    <button id="dialog-back-ocr" class="dialog-secondary-action">Back</button>
+                </div>
+            </div>
+
+            <div id="dialog-transcribe-view" style="display: none;">
+                <div class="form-control" style="text-align: left; margin-bottom: 0.75rem;">
+                    <label for="dialog-model-size-select">Model Size</label>
+                    <select id="dialog-model-size-select">
+                        {% for model in whisper_models %}
+                        <option value="{{ model }}">{{ model }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-control" style="text-align: left; margin-bottom: 0.75rem;">
+                    <label for="dialog-whisper-language-select">Language</label>
+                    <select id="dialog-whisper-language-select">
+                        {% for code, label in whisper_languages %}
+                        <option value="{{ code }}">{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-control" style="text-align: left; margin-bottom: 1rem;">
+                    <label class="checkbox-label" for="dialog-timestamps-checkbox">
+                        <input type="checkbox" id="dialog-timestamps-checkbox" name="timestamps">
+                        <span>Generate Timestamps</span>
+                    </label>
+                </div>
+                <div class="dialog-actions">
+                    <button id="dialog-start-transcription">Start Transcription</button>
+                    <button id="dialog-back-transcribe" class="dialog-secondary-action">Back</button>
                 </div>
             </div>
 
