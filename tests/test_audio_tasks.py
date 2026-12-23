@@ -189,9 +189,9 @@ def test_piper_settings_reach_the_engine(load_app, monkeypatch):
 
 # --- Engines ---------------------------------------------------------------------------------------
 def test_voice_names():
-    for name in ("phonon/en/default", "qwen3/English/uncle_fu", "kokoro/en-us/af_bella", "piper/en_US-lessac-medium"):
+    for name in ("phonon/en/default", "phonon/en/_6Aslh2Dx-fmn", "phonon/en/-a", "qwen3/English/uncle_fu", "kokoro/en-us/af_bella", "piper/en_US-lessac-medium"):
         assert validate_tts_model_name(name) == name
-    for name in ("phonon/en", "qwen3/English/a/b", "phonon/en/../x", "other/en/x", "qwen3/English/a b"):
+    for name in ("phonon/en", "qwen3/English/a/b", "phonon/en/../x", "other/en/x", "phonon/-x/a", "phonon/en/a\n", "kokoro/en-us/-x", "qwen3/English/a b"):
         with pytest.raises(ValueError):
             validate_tts_model_name(name)
 
