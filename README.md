@@ -42,6 +42,7 @@ Built-in protections:
 | `ALLOWED_HOSTS` | – | Comma-separated host names the app answers to (protects `LOCAL_ONLY` instances against DNS rebinding). Include every name/IP you use, e.g. `localhost,127.0.0.1,nas.lan`. |
 | `FRAME_ANCESTORS` | `'self'` | Who may embed the UI in a frame, e.g. `'self' https://dashboard.example.com`. |
 | `ALLOW_COMMAND_EDITS` | `false` | Allow editing/adding conversion command templates on the settings page. |
+| `ALLOW_UNSANDBOXED_TEX` | `false` | Allow Pandoc → PDF on hosts without Landlock (Linux older than 5.13, or switched off). Uploaded documents can then read the server's files; only for instances where you trust everyone who can upload. |
 | `CHILD_CPU_LIMIT_SECONDS` / `CHILD_MEMORY_LIMIT_MB` | `6000` / `4096` | Resource limits for converter processes (`0` disables the memory limit). |
 | `STALE_UPLOAD_HOURS` | `6` | Abandoned chunked uploads are removed after this time. |
 

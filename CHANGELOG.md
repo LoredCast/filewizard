@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.5
+
+A security update; upgrading is recommended for everyone, and urgent if people you don't fully trust can upload files.
+
+### Security
+
+- **Documents converted with Pandoc could read files on the server.** A prepared document (`.rst`, `.org`, `.tex`, `.md`, ...) could copy any file the app can read into the converted file, including its settings, session key and other users' uploads. Pandoc now always runs with `--sandbox`. Pandoc and the TeX engine it uses for PDFs can also open only their own job's files (Landlock), no longer receive the app's environment variables, and can't make requests.
+- If untrusted people could upload to your instance, replace its secrets after updating: delete `config/.secret_key` (or change `SECRET_KEY`), and change the OIDC client secret and webhook token. Everyone has to log in again.
+- **Pandoc 3.9** (was Ubuntu's 3.1.3), from the `pypandoc_binary` package.
+
+### Changes to be aware of
+
+- Pandoc no longer downloads images that a document links to; they are left out or stay links.
+- **Pandoc → PDF** needs Landlock: Linux 5.13 or newer with Landlock switched on, and a Docker release from September 2022 or later. Elsewhere it is refused with an explanation; LibreOffice and Calibre still make PDFs. `ALLOW_UNSANDBOXED_TEX=true` brings it back if you trust everyone who can upload.
+- If you customised the Pandoc command, give files it uses (such as `--reference-doc=/app/config/reference.docx`) as absolute paths.
+
 ## 0.5.4
 
 ### OIDC & Authentication

@@ -17,6 +17,9 @@ piper-tts
 kokoro-tts
 Pillow
 
+# Document conversion: a pandoc with its data files built in, which --sandbox needs (see filewizard/sandbox.py)
+pypandoc_binary
+
 # Configuration & Utilities
 python-dotenv
 werkzeug

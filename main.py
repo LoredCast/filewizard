@@ -88,6 +88,7 @@ from filewizard.auth import (
     register_oidc_client,
     verified_email as _verified_email,
 )
+from filewizard.sandbox import is_pandoc, pandoc_binary, sandbox_pandoc
 from filewizard.security import (
     CSP_EXEMPT_PATHS,
     MAX_UPLOAD_CHUNKS,
@@ -404,7 +405,7 @@ def _compute_unavailable_tools(conversion_tools: dict) -> Dict[str, str]:
         except ValueError:
             parts = []
         executable = parts[0] if parts else ""
-        if not executable or shutil.which(executable) is None:
+        if not executable or shutil.which(pandoc_binary(executable)) is None:
             missing[tool_id] = executable or "(no command)"
         elif tool_id == "mozjpeg" and shutil.which("vips") is None:
             missing[tool_id] = "vips"
@@ -1456,6 +1457,7 @@ def run_command(
     argv: List[str],
     timeout: int = 300,
     cwd: Optional[Path] = None,
+    env: Optional[Dict[str, str]] = None,
 ) -> subprocess.CompletedProcess:
     """
     Executes a command with resource limits and a timeout. Output goes to temp files, not
@@ -1467,7 +1469,7 @@ def run_command(
     with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
         try:
             proc = subprocess.Popen(
-                argv, stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f, cwd=cwd,
+                argv, stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f, cwd=cwd, env=env,
                 preexec_fn=_limit_resources_preexec, start_new_session=True,
             )
         except FileNotFoundError:
@@ -2018,12 +2020,13 @@ def run_conversion_task(job_id: str,
         except Exception:
             logger.exception("Failed to parse task_key for tool %s; continuing with defaults.", tool_name)
 
-    def _run_cancellable_command(command: List[str], timeout: int) -> subprocess.CompletedProcess:
+    def _run_cancellable_command(command: List[str], timeout: int, env: Optional[Dict[str, str]] = None,
+                                 cwd: Optional[Path] = None) -> subprocess.CompletedProcess:
         """Runs the tool, polling the DB for cancellation. Raises Exception on failure/timeout/cancel."""
         logger.debug("Launching conversion subprocess: %s", " ".join(shlex.quote(c) for c in command))
         with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
             proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f,
-                                    preexec_fn=_limit_resources_preexec, start_new_session=True)
+                                    env=env, cwd=cwd, preexec_fn=_limit_resources_preexec, start_new_session=True)
             start = time.monotonic()
             while True:
                 try:
@@ -2103,10 +2106,19 @@ def run_conversion_task(job_id: str,
         command_template_str = tool_config.get("command_template")
         if not command_template_str:
             raise ValueError(f"Tool '{tool}' missing 'command_template' in configuration.")
+        uses_pandoc = is_pandoc(shlex.split(command_template_str))
+        if uses_pandoc:
+            # The job's private directory is the only place the sandbox lets it write to.
+            mapping["output"] = str(job_output_dir / f"{current_input_path.stem}{output_path.suffix}")
         command = validate_and_build_command(command_template_str, mapping)
         if not isinstance(command, (list, tuple)) or not command:
             raise ValueError("validate_and_build_command must return a non-empty list/tuple command.")
         command = [str(x) for x in command]
+        command_env, command_cwd = None, None
+        if uses_pandoc:
+            command, command_env = sandbox_pandoc(command, job_output_dir, output_path,
+                                                  allow_unsandboxed_tex=_env_flag("ALLOW_UNSANDBOXED_TEX"))
+            command_cwd = job_output_dir
 
         # LibreOffice instances sharing a profile hand documents to whichever instance is already
         # running and exit without converting, so concurrent jobs silently failed.
@@ -2115,7 +2127,7 @@ def run_conversion_task(job_id: str,
             command.insert(1, f"-env:UserInstallation={lo_profile_dir.as_uri()}")
 
         logger.info("Executing command: %s", " ".join(shlex.quote(c) for c in command))
-        _run_cancellable_command(command, timeout=int(tool_config.get("timeout", 300)))
+        _run_cancellable_command(command, timeout=int(tool_config.get("timeout", 300)), env=command_env, cwd=command_cwd)
 
         if not (temp_output_file.exists() and temp_output_file.stat().st_size > 0):
             produced = _find_tool_output(job_output_dir, current_input_path.stem, output_path.suffix.lstrip('.'))
@@ -2292,6 +2304,25 @@ def dispatch_single_file_job(original_filename: str, input_filepath: str, task_t
         return None
     return job_id
 
+# Text files that a document in an academic ZIP can include (\input, bibliographies, CSV tables).
+# TeX finds images itself.
+PANDOC_INCLUDE_EXTENSIONS = frozenset({".tex", ".ltx", ".sty", ".cls", ".bib", ".md", ".txt", ".csv"})
+MAX_CSL_STYLE_BYTES = 5 * 1024 * 1024
+
+
+def download_csl_style(url: str, target: Path) -> Path:
+    """Fetches a citation style configured in academic_settings."""
+    with httpx.stream("GET", url, follow_redirects=True, timeout=30) as response:
+        response.raise_for_status()
+        content = b""
+        for chunk in response.iter_bytes():
+            content += chunk
+            if len(content) > MAX_CSL_STYLE_BYTES:
+                raise ValueError(f"The citation style at {url} is too large.")
+    target.write_bytes(content)
+    return target
+
+
 @huey.task()
 def run_academic_pandoc_task(job_id: str, input_path_str: str, output_path_str: str, task_key: str, app_config: dict, base_url: str):
     """
@@ -2339,7 +2370,8 @@ def run_academic_pandoc_task(job_id: str, input_path_str: str, output_path_str: 
         update_job_status(db, job_id, "processing", progress=40)
 
         # 3. Build Pandoc command
-        command = ['pandoc', str(main_doc), '-o', str(output_path)]
+        built_pdf = unzip_dir / f"{job_id}.pdf"
+        command = ['pandoc', str(main_doc), '-o', str(built_pdf)]
         command.extend(['--bibliography', str(bib_file)])
         command.append('--citeproc') # Use the citation processor
 
@@ -2358,21 +2390,31 @@ def run_academic_pandoc_task(job_id: str, input_path_str: str, output_path_str: 
             except KeyError:
                 logger.warning(f"No CSL style found for key '{style_key}'. Pandoc will use its default.")
 
+        if csl_path_or_url and urlparse(str(csl_path_or_url)).scheme in ("http", "https"):
+            # From the settings, never from the ZIP. Fetched here because the sandbox has no network.
+            csl_path_or_url = str(download_csl_style(csl_path_or_url, unzip_dir / f"{job_id}.csl"))
         if csl_path_or_url:
             command.extend(['--csl', csl_path_or_url])
 
         command.extend(['--pdf-engine', 'xelatex'])
+        includes = [str(p.relative_to(unzip_dir)) for p in sorted(unzip_dir.rglob("*"))
+                    if p.is_file() and p.suffix.lower() in PANDOC_INCLUDE_EXTENSIONS]
+        command, command_env = sandbox_pandoc(command, unzip_dir, built_pdf, includes,
+                                              allow_unsandboxed_tex=_env_flag("ALLOW_UNSANDBOXED_TEX"))
 
         update_job_status(db, job_id, "processing", progress=50)
         logger.info(f"Executing Pandoc command for job {job_id}: {' '.join(command)}")
 
         # 4. Run pandoc in the unzipped directory so relative resources resolve
         try:
-            run_command(command, timeout=300, cwd=unzip_dir)
+            run_command(command, timeout=300, cwd=unzip_dir, env=command_env)
         except Exception as e:
             raise Exception(f"Pandoc compilation failed. Please check your document for errors. {str(e)[:2000]}") from e
 
         # 5. Verify output
+        if built_pdf.exists():
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(built_pdf, output_path)
         if not output_path.exists() or output_path.stat().st_size == 0:
             raise Exception("Pandoc conversion failed: The tool produced an empty or missing output file.")
 

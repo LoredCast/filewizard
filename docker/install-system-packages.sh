@@ -104,7 +104,7 @@ case "${mode}" in
             tesseract-ocr ${ocr_langs} \
             ghostscript poppler-utils unpaper \
             libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui libreoffice-draw-nogui \
-            pandoc ${calibre_libs} ffmpeg libvips-tools graphicsmagick \
+            ${calibre_libs} ffmpeg libvips-tools graphicsmagick \
             sox libsox-fmt-mp3 lame pngquant jpegoptim libjpeg-turbo-progs libportaudio2 \
             fonts-dejavu-core fonts-liberation2 fonts-crosextra-carlito fonts-crosextra-caladea
 
