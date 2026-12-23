@@ -128,12 +128,12 @@ def resolve_whisper_model(model_size: Optional[str], whisper_settings: dict) -> 
 
 
 def validate_tts_model_name(model_name: Optional[str]) -> str:
-    """Accepts 'piper/<voice>', '<voice>' (Piper) or 'kokoro/<lang>/<voice>'."""
+    """Accepts '<voice>' (Piper), 'piper/<voice>', or '<engine>/<language>/<voice>' for Kokoro, Phonon and Qwen3."""
     if not isinstance(model_name, str) or not model_name:
         raise ValueError("A TTS voice (model_name) is required.")
     parts = model_name.split("/")
     engine, names = (parts[0], parts[1:]) if len(parts) > 1 else ("piper", parts)
-    expected = {"piper": 1, "kokoro": 2}.get(engine)
+    expected = {"piper": 1, "kokoro": 2, "phonon": 2, "qwen3": 2}.get(engine)
     if expected != len(names) or not all(_TTS_NAME_PART_RE.fullmatch(n) and ".." not in n for n in names):
         raise ValueError(f"Invalid TTS voice '{model_name}'.")
     return model_name

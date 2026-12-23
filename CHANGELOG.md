@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+### Text-to-speech
+
+- **Audiobooks:** besides WAV, speech can be saved as MP3 or as an M4B audiobook, with chapter marks, title, author and cover.
+- **EPUB and Markdown:** chapters follow the table of contents of an EPUB or the headings of a Markdown file. Footnotes, page numbers, scripts and code blocks are not read aloud, and formatting characters no longer end up in the speech. PDF files work with every engine, too. In ZIP batches, files without text are skipped.
+- **Skipping:** choose characters that are not read, and chapters by number, range or title (`1-3, 7, Appendix`). Cover, table of contents, copyright page and index are skipped by default.
+- **New engines:** [Phonon](https://github.com/gradium-ai/xn-ptts), a small model that runs on the CPU (in all images), and Qwen3-TTS through a server you run yourself ([docs](docs/docker.md#qwen3-tts)).
+- Long texts show their progress and can be cancelled while they are being spoken.
+- Fixed: the Piper settings (length scale, noise scale, noise W) had no effect with current Piper versions.
+- Fixed: the Kokoro language was ignored. An existing `config/settings.yml` keeps its old command; add `--lang {lang}` to `tts_settings.kokoro.command_template` there.
+- API: `/api/v1/process` accepts `.md`, `.markdown`, `.epub` and `.pdf` for text-to-speech, and the fields `tts_format`, `skip_characters`, `skip_chapters` and `skip_front_matter`.
+
+### Transcription
+
+- **Links:** transcribe YouTube videos, podcast episodes or feeds (newest episode) and media files from a link, in the browser or with `POST /api/v1/transcribe-url`. Downloads can only reach public addresses, follow the upload size limit, and can be limited in length or turned off (`url_import_settings`). They connect directly, not through an `HTTPS_PROXY`.
+
+### Dependencies
+
+- New: `ptts` (Phonon), `yt-dlp` with `deno` (the JavaScript runtime YouTube needs), `markdown-it-py`. The images grow by about 150 MB (uncompressed).
+
 ## 0.5.4
 
 ### OIDC & Authentication

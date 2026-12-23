@@ -11,3 +11,5 @@ python-dotenv
 huey
 SQLAlchemy
 python-multipart
+markdown-it-py
+yt-dlp

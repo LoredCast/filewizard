@@ -13,7 +13,10 @@ faster-whisper
 ocrmypdf
 pytesseract
 pypdf
+# Transcribing links; the "deno" extra is the JavaScript runtime YouTube needs
+yt-dlp[default,deno]
 piper-tts
+ptts
 Pillow
 
 # Configuration & Utilities
@@ -23,6 +26,7 @@ itsdangerous
 authlib
 httpx
 PyYAML
+markdown-it-py
 pydantic
 pydantic-settings
 python-multipart

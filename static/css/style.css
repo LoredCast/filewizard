@@ -322,6 +322,53 @@ input[type="file"] {
     box-shadow: 0 0 0 2px rgba(0, 180, 255, 0.2);
 }
 
+.text-input {
+    width: 100%;
+    box-sizing: border-box;
+    background-color: rgba(255,255,255,0.05);
+    color: var(--text-color);
+    padding: 0.5rem 0.8rem;
+    border-radius: 5px;
+    border: 1px solid var(--border-color);
+    font-family: inherit;
+    font-size: 0.95rem;
+}
+
+.text-input:focus {
+    outline: none;
+    border-color: var(--primary-color);
+    box-shadow: 0 0 0 2px rgba(0, 180, 255, 0.2);
+}
+
+.url-import {
+    margin-top: 1.25rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border-color);
+}
+
+.url-import + .main-action-button {
+    margin-top: 0;
+}
+
+.more-options {
+    margin-bottom: 1rem;
+}
+
+.more-options summary {
+    cursor: pointer;
+    color: var(--muted-text);
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+
+.more-options[open] summary {
+    margin-bottom: 0.8rem;
+}
+
+.dialog-tts-options {
+    text-align: left;
+}
+
 .checkbox-label {
     display: flex;
     align-items: center;
@@ -336,6 +383,7 @@ input[type="file"] {
 }
 
 .checkbox-label span {
+    display: inline-block; /* a label that wraps stays next to its box */
     position: relative;
     padding-left: 28px;
 }

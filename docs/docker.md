@@ -32,6 +32,25 @@ Install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-
 docker compose exec web python -c "import ctranslate2; print(ctranslate2.get_cuda_device_count())"
 ```
 
+### Qwen3-TTS
+
+FileWizard does not contain Qwen3-TTS: its Python package needs a Transformers version that conflicts with Docling, and it wants a GPU. It can use a server with an OpenAI-style speech API instead, e.g. [vLLM-Omni](https://docs.vllm.ai/projects/vllm-omni/en/stable/serving/speech_api/):
+
+```bash
+vllm serve Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice --omni --port 8091
+```
+
+Then set the address in `config/settings.yml`; the voices appear in the list after a reload:
+
+```yaml
+tts_settings:
+  qwen3:
+    base_url: "http://qwen-tts:8091/v1"  # as reachable from the FileWizard container
+    model: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+```
+
+If the server wants an API key, pass it as the environment variable `QWEN3_TTS_API_KEY`. The text of the documents is sent to this server, so use one you trust.
+
 ### Unraid
 
 Templates are in [`unraid/`](../unraid): `filewizard.xml` and `filewizard-cuda.xml` (needs the Nvidia Driver plugin).
