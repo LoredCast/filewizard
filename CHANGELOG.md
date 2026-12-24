@@ -9,6 +9,7 @@ This version includes a security fix; upgrading is recommended for everyone, and
 - **Documents converted with Pandoc could read files on the server.** A prepared document (`.rst`, `.org`, `.tex`, `.md`, ...) could copy any file the app can read into the converted file, including its settings, session key and other users' uploads. Pandoc now always runs with `--sandbox`. Pandoc and the TeX engine it uses for PDFs can also open only their own job's files (Landlock), no longer receive the app's environment variables, and can't make requests.
 - If untrusted people could upload to your instance, replace its secrets after updating: delete `config/.secret_key` (or change `SECRET_KEY`), and change the OIDC client secret and webhook token. Everyone has to log in again.
 - **Pandoc 3.9** (was Ubuntu's 3.1.3), from the `pypandoc_binary` package.
+- **Python packages** with published advisories: filelock 4.7.0, pypdf 7.4.2, soupsieve 4.1.6 and, in the full and `cuda` images, transformers 5.27.1.
 
 ### Changes to be aware of
 
@@ -49,6 +50,7 @@ This version includes a security fix; upgrading is recommended for everyone, and
 
 ### Dependencies
 
+- Building the images works again: Calibre is downloaded from its own server when GitHub no longer has the pinned release.
 - New: `ptts` (Phonon), `yt-dlp` with `deno` (the JavaScript runtime YouTube needs), `markdown-it-py`. The images grow by about 150 MB (uncompressed).
 
 ## 0.5.4

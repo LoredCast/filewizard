@@ -625,10 +625,12 @@ fastapi==0.141.1 \
 faster-whisper==1.2.1 \
     --hash=sha256:79a66ad50688c0b794dd501dc340a736992a6342f7f95e5811be60b5224a26a7
     # via -r requirements_small.txt
-filelock==4.2.9 \
-    --hash=sha256:96530b7c538d4ea08493ab067247aab7948c54d8cd622cce711c97cccc5d9896 \
-    --hash=sha256:a379c50a729e5b68c8519a4d26489f755d9769960a236ecd838190e2a78db2e9
-    # via huggingface-hub
+filelock==4.7.0 \
+    --hash=sha256:4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b \
+    --hash=sha256:e8bd243a446fc6d5b72beaf66ea9c8fe861b9c9282cd22866c41e9899182c076
+    # via
+    #   -c /tmp/tmp.0HmJWy2emE/constraints.txt
+    #   huggingface-hub
 flatbuffers==25.12.19 \
     --hash=sha256:7634f50c427838bb021c2d66a3d1168e9d199b0607e6329399f04846d42e20b4
     # via onnxruntime
@@ -1425,7 +1427,7 @@ ptts==0.10.0 \
     --hash=sha256:c906f8f00dafe2e2dfa0d623aa62f6e8dc9cc4e54572de1f7ef6e3082929c809 \
     --hash=sha256:f2383ef4b580c38bf3b953974d94a8924deb7e59f3d77ce5ed63aad59058cfad
     # via -r requirements_small.txt
-pycparser==3.0 ; (implementation_name != 'PyPy' and implementation_name != 'cpython') or (implementation_name != 'PyPy' and platform_python_implementation != 'PyPy') \
+pycparser==3.0 ; (implementation_name != 'PyPy' and implementation_name != 'cpython') or (implementation_name == 'cpython' and platform_python_implementation != 'PyPy') \
     --hash=sha256:600f49d217304a5902ac3c37e1281c9fe94e4d0489de643a9504c5cdfdfc6b29 \
     --hash=sha256:b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992
     # via cffi
@@ -1625,10 +1627,12 @@ pypandoc-binary==1.17 \
     --hash=sha256:f6e6d3e4cfafbe23189a08db3d41f8def260bacd6e7e382bceadab7ba1f17da6 \
     --hash=sha256:fcfd28f347ed998dda28823fc6bc24f9310e7fdf3ddceaf925bf0563a100ab5b
     # via -r requirements_small.txt
-pypdf==6.21.4 \
-    --hash=sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c \
-    --hash=sha256:c8817e3f888d47a087872ded69812c1ef30cacb871d6e053e0c00bbaf0bc2163
-    # via -r requirements_small.txt
+pypdf==7.4.2 \
+    --hash=sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7 \
+    --hash=sha256:f1051628b0743fbbb547b7d2a2cfac8a66dafd038605502b8a0f5fd815ce9f59
+    # via
+    #   -c /tmp/tmp.0HmJWy2emE/constraints.txt
+    #   -r requirements_small.txt
 pypdfium2==5.13.0 \
     --hash=sha256:07f58e91b8c45ca144a1ff3008faf3c73ef8a5e9fb32988831788363288228cd \
     --hash=sha256:2abedfb5c70992b19c780ed58d7f7b929e8ce8ee52c9140158f44317c90ec6c7 \
@@ -1766,10 +1770,12 @@ six==1.17.0 \
     --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274 \
     --hash=sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81
     # via markdownify
-soupsieve==2.10 \
-    --hash=sha256:49e9380d7d2905463583bafe285e818c7366a9ed7b3aee221c1ac79c905d8bc0 \
-    --hash=sha256:8596eb8967d744174820280fa62b4542a2e955bfaccca73ed8a13c6eb8e9b502
-    # via beautifulsoup4
+soupsieve==4.1.6 \
+    --hash=sha256:7bf8e1f92ffd3fffa5ed6e6bea5522ffebb7ea54e1d50e53552f3f5973bd6290 \
+    --hash=sha256:85558f511c7d71e6695637939f3ff5997d54100abeca44df0d02903fe9368808
+    # via
+    #   -c /tmp/tmp.0HmJWy2emE/constraints.txt
+    #   beautifulsoup4
 sqlalchemy==2.1.0 \
     --hash=sha256:038a6e6dd0554cb8586a773520251a4de670c3fd402162bcc0844df1640823a8 \
     --hash=sha256:060966367e63838554a3be161b03477f7f1d332e3a4dd094eeb0d9e1aa722801 \
