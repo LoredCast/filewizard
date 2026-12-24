@@ -66,6 +66,35 @@ def page_count(path: Path) -> int:
     return len(open_pdf(path).pages)
 
 
+def _drop_other_pages(writer) -> None:
+    """
+    Links and form fields refer to pages that are not in the result, and copying a page brings those
+    along: a single page of a document would secretly contain all the others.
+    """
+    from pypdf.generic import DictionaryObject
+
+    def number(obj):
+        return obj.indirect_reference.idnum if obj.indirect_reference else None
+
+    def annotations(page):
+        annots = page.get("/Annots")
+        entries = annots.get_object() if annots is not None else None
+        return [entry.get_object() for entry in entries or []]
+
+    kept_pages = list(writer.pages)
+    kept = {number(page) for page in kept_pages}
+    kept_annotations = {number(annotation) for page in kept_pages for annotation in annotations(page)}
+    others = [obj for obj in writer._objects
+              if isinstance(obj, DictionaryObject) and obj.get("/Type") == "/Page" and number(obj) not in kept]
+    for page in others:
+        for annotation in annotations(page):
+            if isinstance(annotation, DictionaryObject) and number(annotation) not in kept_annotations:
+                annotation.clear()
+        page.clear()
+    if others:
+        writer.compress_identical_objects(remove_duplicates=False, remove_unreferenced=True)
+
+
 def write_pdfs(pages: Iterable[Tuple[Path, int, int]], split_every: int, out_dir: Path,
                on_progress: Optional[Callable[[int, int], None]] = None) -> List[Path]:
     """
@@ -92,6 +121,7 @@ def write_pdfs(pages: Iterable[Tuple[Path, int, int]], split_every: int, out_dir
             if on_progress:
                 on_progress(done, len(pages))
         target = out_dir / f"part-{len(results) + 1:04d}.pdf"
+        _drop_other_pages(writer)
         with open(target, "wb") as f:
             writer.write(f)
         results.append(target)

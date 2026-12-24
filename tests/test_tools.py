@@ -60,6 +60,42 @@ def test_write_pdfs(tmp_path):
         write_pdfs([(a, 3, 0)], 0, out)
 
 
+def test_parts_do_not_contain_the_other_pages(tmp_path):
+    from pypdf.annotations import FreeText, Link
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, TextStringObject
+    writer = pypdf.PdfWriter()
+    for number in range(3):
+        page = writer.add_blank_page(300, 300)
+        content = DecodedStreamObject()
+        content.set_data(f"(secretN{number}) Tj".encode())
+        page[NameObject("/Contents")] = writer._add_object(content)
+    for number in range(3):
+        writer.add_annotation(number, Link(rect=(0, 0, 9, 9), target_page_index=(number + 1) % 3))
+        writer.add_annotation(number, FreeText(text=f"noteN{number}", rect=(0, 0, 9, 9)))
+    # A form field with a widget on every page
+    field = writer._add_object(DictionaryObject({NameObject("/FT"): NameObject("/Tx"), NameObject("/T"): TextStringObject("field")}))
+    widgets = ArrayObject()
+    for number, page in enumerate(writer.pages):
+        widget = writer._add_object(DictionaryObject({
+            NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Widget"), NameObject("/Parent"): field,
+            NameObject("/P"): page.indirect_reference, NameObject("/TU"): TextStringObject(f"widgetN{number}")}))
+        page["/Annots"].append(widget)
+        widgets.append(widget)
+    field.get_object()[NameObject("/Kids")] = widgets
+    source = tmp_path / "source.pdf"
+    writer.write(str(source))
+    assert all(f"{word}N{n}".encode() in source.read_bytes() for word in ("secret", "note", "widget") for n in range(3))
+
+    for number, part in enumerate(write_pdfs([(source, n, 0) for n in (1, 2, 3)], 1, tmp_path)):
+        data = part.read_bytes()
+        for word in ("secret", "note", "widget"):
+            assert [n for n in range(3) if f"{word}N{n}".encode() in data] == [number]
+        assert len(pypdf.PdfReader(part).pages) == 1
+    # Rearranging everything does not store pages twice either.
+    data = write_pdfs([(source, n, 0) for n in (3, 1, 2)], 0, tmp_path)[0].read_bytes()
+    assert [data.count(f"secretN{n}".encode()) for n in range(3)] == [1, 1, 1]
+
+
 def test_split_text_keeps_everything_and_cuts_at_paragraphs():
     paragraphs = [f"Paragraph {n}. " + "word " * (20 + n % 7) for n in range(100)]
     text = "\n\n".join(paragraphs)
