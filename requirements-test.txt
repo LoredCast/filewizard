@@ -11,3 +11,4 @@ python-dotenv
 huey
 SQLAlchemy
 python-multipart
+pypandoc_binary

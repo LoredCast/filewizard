@@ -1372,6 +1372,15 @@ pygments==2.21.0 \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
     --hash=sha256:610ca751c9bc2492b38eb9a38a7fbc93edbbb2d7182edaf34e66ae493dee5c8c
     # via rich
+pypandoc-binary==1.17 \
+    --hash=sha256:2f439dcd211183bb3460253ca4511101df6e1acf4a01f45f5617e1fa2ad24279 \
+    --hash=sha256:734726dc618ef276343e272e1a6b4567e59c2ef9ef41d5533042deac3b0531f1 \
+    --hash=sha256:76fae066cd2d7e78fb97f0ec8e9e36f437b07187b689b0b415ca18216f8f898a \
+    --hash=sha256:9ada156cb980cd54fd6534231788e668c00dbb591cbd24f0be0bd86812eb8788 \
+    --hash=sha256:d6b620b21c9374e3e48aabd518492bf0776b148442ee28816f6aaf52da3d4387 \
+    --hash=sha256:f6e6d3e4cfafbe23189a08db3d41f8def260bacd6e7e382bceadab7ba1f17da6 \
+    --hash=sha256:fcfd28f347ed998dda28823fc6bc24f9310e7fdf3ddceaf925bf0563a100ab5b
+    # via -r requirements_small.txt
 pypdf==6.21.4 \
     --hash=sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c \
     --hash=sha256:c8817e3f888d47a087872ded69812c1ef30cacb871d6e053e0c00bbaf0bc2163

@@ -79,6 +79,11 @@ convert() {
 
 printf '# Smoke test\n\nHello *FileWizard*.\n' > "${work}/doc.md"
 convert "${work}/doc.md" doc.md '"task_type": "conversion", "output_format": "pandoc_html"'
+convert "${work}/doc.md" doc.md '"task_type": "conversion", "output_format": "pandoc_docx"'
+if docker exec "${name}" sh -c 'command -v xelatex' >/dev/null; then
+    # Needs Landlock on the host, see filewizard/sandbox.py.
+    convert "${work}/doc.md" doc.md '"task_type": "conversion", "output_format": "pandoc_pdf"'
+fi
 printf 'Hello from LibreOffice\n' > "${work}/note.txt"
 convert "${work}/note.txt" note.txt '"task_type": "conversion", "output_format": "libreoffice_pdf"'
 
