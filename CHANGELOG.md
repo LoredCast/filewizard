@@ -17,6 +17,15 @@ This version includes a security fix; upgrading is recommended for everyone, and
 - **Pandoc → PDF** needs Landlock: Linux 5.13 or newer with Landlock switched on, and a Docker release from September 2022 or later. Elsewhere it is refused with an explanation; LibreOffice and Calibre still make PDFs. `ALLOW_UNSANDBOXED_TEX=true` brings it back if you trust everyone who can upload.
 - If you customised the Pandoc command, give files it uses (such as `--reference-doc=/app/config/reference.docx`) as absolute paths.
 
+### Pipelines, PDF tools and previews
+
+- **Pipelines:** the → button in the history uses the result of a task as the input of another one. It also works while the first task is still waiting or running: the next step starts when the file is ready, and can be followed by more steps. Results that are ZIP files are processed file by file.
+- **PDF tools:** merge PDFs and rearrange, rotate or remove their pages in a page editor; split, rotate or compress whole files.
+- **Split text:** divides a long TXT or MD file into a number of files of about the same length, cutting at headings, paragraphs or sentences.
+- **Previews:** results open in the browser: text (which can be corrected and saved), PDF pages, images, audio and video.
+- **Voice samples:** the ▶ button next to the voice plays a short sentence. A voice that is used for the first time is downloaded.
+- API: `POST /api/v1/jobs/{id}/next`, `POST /api/v1/pdf/edit`, `GET /api/v1/tts-voices/sample`, `GET /preview/{id}`, and the tasks `pdf` and `split_text` for chunked uploads. The job database gets two new columns when the new version starts; older versions ignore them.
+
 ### Text-to-speech
 
 - **Audiobooks:** besides WAV, speech can be saved as MP3 or as an M4B audiobook, with chapter marks, title, author and cover.

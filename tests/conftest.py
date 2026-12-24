@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import pypdf  # noqa: F401  (before the PIL stand-in, which it would trip over)
 import pytest
 from joserfc import jwt
 from joserfc.jwk import RSAKey
@@ -21,7 +22,7 @@ if str(REPO_ROOT) not in sys.path:
 
 def install_heavy_dependency_stubs() -> None:
     """Stub optional/heavy converter dependencies that main.py imports at module level."""
-    for mod_name in ("ocrmypdf", "pypdf", "pytesseract", "faster_whisper", "piper", "PIL"):
+    for mod_name in ("ocrmypdf", "pytesseract", "faster_whisper", "piper", "PIL"):
         if mod_name in sys.modules:
             continue
         mod = types.ModuleType(mod_name)

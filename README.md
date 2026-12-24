@@ -16,8 +16,10 @@ A self-hosted, browser-based utility for file conversion, OCR and audio transcri
 - OCR for PDFs and images (`tesseract` / `ocrmypdf`) in many languages, selectable per job.
 - Audio/video transcription using Whisper models, from files or from YouTube, podcast and media links, with optional language pinning and SRT timestamps.
 - Text-to-speech for text, Markdown, EPUB and PDF files with Piper, Kokoro (`latest` / `cuda`), [Phonon](https://github.com/gradium-ai/xn-ptts) or your own Qwen3-TTS server; output as WAV, MP3 or M4B audiobook with chapters and cover.
+- PDF tools (merge, split, rotate, rearrange, compress) with a page editor, and splitting of long TXT/MD files.
+- Pipelines: use the result of one task as the input of the next, also before it is finished.
 - Simple, responsive dark UI with drag-and-drop (full conversion, OCR, Whisper, and TTS option pickers) and saved preferences.
-- Background job processing with real-time status updates, searchable/paginated history, and in-browser text output preview with one-click copy.
+- Background job processing with real-time status updates, searchable/paginated history, and in-browser previews of text (editable), PDF, image, audio and video results.
 - `/settings` page for configuring conversion tools, testing OIDC connections, and creating revocable per-user API keys for headless automation (`n8n`, `curl`, scripts).
 - Delete selected jobs, or remove finished jobs automatically after a number of days.
 - CPU-only by default; a `cuda` image is available for GPU transcription. Images for amd64 and arm64.
@@ -98,6 +100,13 @@ https://github.com/LoredCast/filewizard/wiki
 - **Chapters to skip:** numbers, ranges and words from the title, separated by commas: `1-3, 7, Appendix`. Numbers count from 1 in the order of the file. Cover, table of contents, copyright page and index are skipped unless you turn that off. Footnotes, page numbers and Markdown code blocks are never read.
 - **Phonon** runs on the CPU (x86-64 with AVX2, or ARM64) and downloads its English model (Apache-2.0) on first use. Models for other languages can be added under `tts_settings.phonon.models` in `config/settings.yml`; they are licensed CC BY-NC 4.0 (no commercial use) and need a Hugging Face account and `HF_TOKEN`.
 - **Qwen3-TTS** needs a separate server, usually with a GPU: see [docs/docker.md](docs/docker.md#qwen3-tts).
+
+### Pipelines, PDF tools and splitting text
+- **Pipelines:** → in the history uses the result of a task in another one, for example *transcribe → split → read aloud*. Steps can be added before the previous one is finished. If a step fails or is cancelled, the steps after it fail too.
+- **PDF tools:** *Arrange or merge pages* opens an editor for one or more PDFs: drag pages to move them, click to select (Shift for a range), then rotate, move or remove them. PDFs added there are deleted after `STALE_UPLOAD_HOURS` (6 hours).
+- **Split text:** TXT and MD files are cut at a heading, paragraph, line or sentence near each equal part, so nothing is lost and the parts are about equally long.
+
+API: `POST /api/v1/jobs/{id}/next` takes a `task_type` (`conversion`, `ocr`, `transcription`, `tts`, `pdf`, `split_text`) with its options, such as `output_format`, `model_name`, `pdf_pages` (`"3, 1-2, 5-"`), `pdf_rotate`, `pdf_split_every`, `pdf_compress` (`high`, `medium`, `small`) or `split_parts`. `/upload/finalize` takes the same options for uploaded files.
 
 ### Transcribing links
 Paste a link to a YouTube video, a podcast episode or feed (the newest episode is used), or a media file below *Start Transcription*. The audio is fetched with [yt-dlp](https://github.com/yt-dlp/yt-dlp), which supports many more sites. Links into your own network are refused, and live streams are not supported. Admins can turn this off or limit the length of recordings on the settings page. Only transcribe what you are allowed to download.

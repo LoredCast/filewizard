@@ -1,3 +1,38 @@
+{% macro voice_select(prefix, label="Voice Model") %}
+                                <div class="form-control">
+                                    <label for="{{ prefix }}-tts-model-select">{{ label }}</label>
+                                    <div class="voice-row">
+                                        <select id="{{ prefix }}-tts-model-select" required></select>
+                                        <button type="button" class="icon-button voice-sample-button" data-voice-select="{{ prefix }}" title="Listen to this voice" aria-label="Listen to this voice"><i class="fa">&#xf04b;</i></button>
+                                    </div>
+                                </div>
+{%- endmacro %}
+{% macro pdf_options(prefix) %}
+                                    <div class="form-control">
+                                        <label for="{{ prefix }}-pdf-action">Action</label>
+                                        <select id="{{ prefix }}-pdf-action"></select>
+                                    </div>
+                                    <div class="form-control" data-pdf-field="{{ prefix }}-split" hidden>
+                                        <label for="{{ prefix }}-pdf-split-every">Pages per file</label>
+                                        <input type="number" id="{{ prefix }}-pdf-split-every" class="text-input" min="1" max="5000" value="1">
+                                    </div>
+                                    <div class="form-control" data-pdf-field="{{ prefix }}-rotate" hidden>
+                                        <label for="{{ prefix }}-pdf-rotate">Direction</label>
+                                        <select id="{{ prefix }}-pdf-rotate">
+                                            <option value="90">Right (90°)</option>
+                                            <option value="270">Left (90°)</option>
+                                            <option value="180">Upside down (180°)</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-control" data-pdf-field="{{ prefix }}-compress" hidden>
+                                        <label for="{{ prefix }}-pdf-compress">Quality</label>
+                                        <select id="{{ prefix }}-pdf-compress">
+                                            <option value="medium">Medium (150 dpi)</option>
+                                            <option value="high">High (300 dpi)</option>
+                                            <option value="small">Smallest (72 dpi)</option>
+                                        </select>
+                                    </div>
+{%- endmacro %}
 {% macro tts_options(prefix) %}
                                 <details class="more-options">
                                     <summary>Output format and skipping</summary>
@@ -141,12 +176,28 @@
 
                             <fieldset class="action-fieldset">
                                 <legend><h2>Text-to-Speech</h2></legend>
-                                <div class="form-control">
-                                    <label for="main-tts-model-select">Voice Model</label>
-                                    <select name="model_name" id="main-tts-model-select" required></select>
-                                </div>
+                                {{- voice_select("main") }}
                                 {{- tts_options("main") }}
                                 <button type="button" id="start-tts-btn" class="main-action-button">Start Synthesis</button>
+                            </fieldset>
+
+                            <fieldset class="action-fieldset tool-fieldset">
+                                <legend><h2>PDF Tools</h2></legend>
+                                <div class="tool-row">
+                                    {{- pdf_options("main") }}
+                                    <button type="button" id="start-pdf-btn" class="main-action-button">Open Editor</button>
+                                </div>
+                            </fieldset>
+
+                            <fieldset class="action-fieldset tool-fieldset">
+                                <legend><h2>Split Text (TXT, MD)</h2></legend>
+                                <div class="tool-row">
+                                    <div class="form-control">
+                                        <label for="main-split-parts">Number of files</label>
+                                        <input type="number" id="main-split-parts" class="text-input" min="2" max="1000" value="10">
+                                    </div>
+                                    <button type="button" id="start-split-btn" class="main-action-button">Split Text</button>
+                                </div>
                             </fieldset>
                         </div>
                     </form>
@@ -176,6 +227,8 @@
                             <option value="ocr">OCR</option>
                             <option value="transcription">Transcription</option>
                             <option value="tts">Text-to-Speech</option>
+                            <option value="pdf">PDF Tools</option>
+                            <option value="split_text">Split Text</option>
                             <option value="unzip">ZIP Batch</option>
                         </select>
                     </div>
@@ -211,14 +264,16 @@
     </div>
     <div id="action-dialog" class="dialog-overlay">
         <div class="dialog-box">
-            <h2>Choose Action</h2>
-            <p><span id="dialog-file-count"></span> file(s) dropped. What would you like to do?</p>
+            <h2 id="dialog-title">Choose Action</h2>
+            <p id="dialog-description"></p>
             
             <div id="dialog-initial-actions" class="dialog-actions">
                 <button id="dialog-action-convert">Convert</button>
                 <button id="dialog-action-ocr">OCR</button>
                 <button id="dialog-action-transcribe">Transcribe</button>
                 <button id="dialog-action-tts">Synthesize Speech</button>
+                <button id="dialog-action-pdf">PDF Tools</button>
+                <button id="dialog-action-split">Split Text</button>
             </div>
             
             <div id="dialog-convert-view" style="display: none;">
@@ -273,11 +328,8 @@
             </div>
 
             <div id="dialog-tts-view" style="display: none;">
-                <div class="form-control" style="text-align: left; margin-bottom: 1rem;">
-                    <label for="dialog-tts-model-select">Voice Model</label>
-                    <select id="dialog-tts-model-select" required></select>
-                </div>
-                <div class="dialog-tts-options">
+                <div class="dialog-fields">
+                {{- voice_select("dialog") }}
                 {{- tts_options("dialog") }}
                 </div>
                 <div class="dialog-actions">
@@ -286,21 +338,92 @@
                 </div>
             </div>
 
+            <div id="dialog-pdf-view" style="display: none;">
+                <div class="dialog-fields">
+                {{- pdf_options("dialog") }}
+                </div>
+                <div class="dialog-actions">
+                    <button id="dialog-start-pdf">Open Editor</button>
+                    <button id="dialog-back-pdf" class="dialog-secondary-action">Back</button>
+                </div>
+            </div>
+
+            <div id="dialog-split-view" style="display: none;">
+                <div class="dialog-fields">
+                    <div class="form-control">
+                        <label for="dialog-split-parts">Number of files</label>
+                        <input type="number" id="dialog-split-parts" class="text-input" min="2" max="1000" value="10">
+                    </div>
+                </div>
+                <div class="dialog-actions">
+                    <button id="dialog-start-split">Split Text</button>
+                    <button id="dialog-back-split" class="dialog-secondary-action">Back</button>
+                </div>
+            </div>
+
             <button id="dialog-action-cancel" class="dialog-cancel">Cancel</button>
         </div>
     </div>
 
-    <div id="preview-dialog" class="dialog-overlay" role="dialog" aria-modal="true" aria-labelledby="preview-dialog-title">
+    <div id="preview-dialog" class="dialog-overlay" role="dialog" aria-modal="true" aria-labelledby="preview-dialog-filename">
         <div class="dialog-box preview-dialog-box">
             <div class="preview-dialog-header">
-                <h2 id="preview-dialog-title">Output Preview</h2>
+                <h2 id="preview-dialog-filename" class="preview-dialog-filename"></h2>
                 <button type="button" id="preview-close-btn" class="dialog-cancel preview-close-btn" aria-label="Close preview">&times;</button>
             </div>
-            <p id="preview-dialog-filename" class="preview-dialog-filename"></p>
-            <pre id="preview-dialog-content" class="preview-dialog-content"></pre>
+            <p id="preview-dialog-note" class="preview-dialog-note" hidden></p>
+            <pre id="preview-dialog-content" class="preview-dialog-content" hidden></pre>
+            <textarea id="preview-dialog-editor" class="preview-dialog-content preview-dialog-editor" spellcheck="false" aria-label="File content" hidden></textarea>
+            <div id="preview-dialog-media" class="preview-dialog-media" hidden></div>
             <div class="preview-dialog-actions">
+                <button type="button" id="preview-save-btn" class="main-action-button" hidden disabled>Save</button>
                 <button type="button" id="preview-copy-btn" class="main-action-button">Copy</button>
+                <button type="button" id="preview-edit-pages-btn" class="main-action-button" hidden>Edit Pages</button>
                 <a id="preview-download-link" class="download-button" download style="display: none;"><i class="fa">&#xf019;</i> Download</a>
+            </div>
+        </div>
+    </div>
+
+    <div id="pdf-editor" class="dialog-overlay" role="dialog" aria-modal="true" aria-labelledby="pdf-editor-title">
+        <div class="dialog-box pdf-editor-box">
+            <div class="preview-dialog-header">
+                <h2 id="pdf-editor-title">Arrange PDF Pages</h2>
+                <button type="button" id="pdf-editor-close" class="dialog-cancel preview-close-btn" aria-label="Close editor">&times;</button>
+            </div>
+            <div class="pdf-editor-toolbar">
+                <input type="file" id="pdf-editor-files" accept=".pdf,application/pdf" multiple hidden>
+                <button type="button" class="icon-button" data-pdf-command="add"><i class="fa">&#xf067;</i> Add PDFs</button>
+                <button type="button" class="icon-button" data-pdf-command="all">Select all</button>
+                <span class="pdf-editor-group">
+                    <button type="button" class="icon-button" data-pdf-command="left" title="Rotate left" aria-label="Rotate left"><i class="fa">&#xf0e2;</i></button>
+                    <button type="button" class="icon-button" data-pdf-command="right" title="Rotate right" aria-label="Rotate right"><i class="fa">&#xf01e;</i></button>
+                    <button type="button" class="icon-button" data-pdf-command="back" title="Move towards the start (Alt+Left)" aria-label="Move towards the start"><i class="fa">&#xf060;</i></button>
+                    <button type="button" class="icon-button" data-pdf-command="forth" title="Move towards the end (Alt+Right)" aria-label="Move towards the end"><i class="fa">&#xf061;</i></button>
+                    <button type="button" class="icon-button" data-pdf-command="remove" title="Remove (Del)" aria-label="Remove"><i class="fa">&#xf1f8;</i></button>
+                </span>
+                <button type="button" class="icon-button" data-pdf-command="undo">Undo</button>
+                <span id="pdf-editor-status" class="pdf-editor-status" role="status"></span>
+            </div>
+            <div id="pdf-editor-pages" class="pdf-editor-pages"></div>
+            <div class="pdf-editor-footer">
+                <div class="form-control pdf-editor-name">
+                    <label for="pdf-editor-name">File name</label>
+                    <input type="text" id="pdf-editor-name" class="text-input" maxlength="200" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="form-control">
+                    <label for="pdf-editor-split">Pages per file</label>
+                    <input type="number" id="pdf-editor-split" class="text-input" min="1" max="5000" placeholder="All in one">
+                </div>
+                <div class="form-control">
+                    <label for="pdf-editor-compress">Compression</label>
+                    <select id="pdf-editor-compress">
+                        <option value="">None</option>
+                        <option value="high">High quality</option>
+                        <option value="medium">Medium</option>
+                        <option value="small">Smallest</option>
+                    </select>
+                </div>
+                <button type="button" id="pdf-editor-save" class="main-action-button">Create PDF</button>
             </div>
         </div>
     </div>
@@ -308,9 +431,10 @@
         <span id="input-format-count"></span> in | <span id="output-format-count"></span> out
     </div>
     <!-- Server-side configuration for script.js. A data block (not executed) keeps inline scripts out so the CSP can forbid them. -->
-    <script type="application/json" id="app-config">{{ {"conversionTools": conversion_tools, "uploadLimits": upload_limits, "user": user, "local_only_mode": local_only_mode} | tojson }}</script>
+    <script type="application/json" id="app-config">{{ {"conversionTools": conversion_tools, "uploadLimits": upload_limits, "user": user, "local_only_mode": local_only_mode, "previewExtensions": preview_extensions} | tojson }}</script>
 
     <script src="{{ url_for('static', path='/vendor/choices/choices.min.js') }}?v={{ static_version }}"></script>
+    <script src="{{ url_for('static', path='/js/pdf-editor.js') }}?v={{ static_version }}"></script>
     <script src="{{ url_for('static', path='/js/script.js') }}?v={{ static_version }}"></script>
 </body>
 </html>

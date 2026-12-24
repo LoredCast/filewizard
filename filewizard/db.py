@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, field_serializer
-from sqlalchemy import Column, DateTime, Index, Integer, String, Text, create_engine, event
+from sqlalchemy import Column, DateTime, Index, Integer, String, Text, create_engine, event, inspect, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -58,6 +59,10 @@ class Job(Base):
     result_preview = Column(Text, nullable=True)
     error_message = Column(Text, nullable=True)
     callback_url = Column(String, nullable=True)
+    # Pipelines: the job whose result is this job's input, and the options (JSON) of a step that
+    # still waits for it. Starting the step clears them.
+    source_job_id = Column(String, nullable=True)
+    step_options = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utc_now_naive)
     updated_at = Column(DateTime, default=_utc_now_naive, onupdate=_utc_now_naive)
 
@@ -67,7 +72,28 @@ class Job(Base):
         Index("ix_jobs_user_updated", "user_id", "updated_at"),
         # Downloads look up the job that owns a file.
         Index("ix_jobs_processed_filepath", "processed_filepath"),
+        Index("ix_jobs_source_job_id", "source_job_id"),
     )
+
+
+# Task type of PDFs uploaded for the page editor: no job of their own, so the history leaves them out.
+SOURCE_TASK = "source"
+
+
+def add_missing_columns(engine) -> None:
+    """create_all() leaves existing tables as they are; adds the columns that newer versions brought."""
+    if not inspect(engine).has_table(Job.__tablename__):
+        return
+    known = {column["name"] for column in inspect(engine).get_columns(Job.__tablename__)}
+    for column in (Job.__table__.c.source_job_id, Job.__table__.c.step_options):
+        if column.name in known:
+            continue
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {Job.__tablename__} ADD COLUMN {column.name} {column.type.compile(engine.dialect)}"))
+        except OperationalError as e:
+            if "duplicate column" not in str(e).lower():  # another process was faster
+                raise
 
 
 class JobCreate(BaseModel):
@@ -80,6 +106,8 @@ class JobCreate(BaseModel):
     input_filesize: Optional[int] = None
     callback_url: Optional[str] = None
     processed_filepath: Optional[str] = None
+    source_job_id: Optional[str] = None
+    step_options: Optional[str] = None
 
 
 class JobSchema(BaseModel):
@@ -94,6 +122,7 @@ class JobSchema(BaseModel):
     processed_filepath: Optional[str] = None
     result_preview: Optional[str] = None
     error_message: Optional[str] = None
+    source_job_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     model_config = ConfigDict(from_attributes=True)
@@ -110,10 +139,8 @@ class JobSchema(BaseModel):
         return Path(value).name if value else None
 
 
-class FinalizeUploadPayload(BaseModel):
-    upload_id: str
-    original_filename: str
-    total_chunks: int
+class TaskPayload(BaseModel):
+    """A task and its options, for an uploaded file or for the result of another job."""
     task_type: str
     model_size: str = ""
     language: str = ""  # Optional ISO 639 code for Whisper (blank/'auto' = auto-detect)
@@ -125,7 +152,31 @@ class FinalizeUploadPayload(BaseModel):
     skip_characters: Optional[str] = None  # characters not to read aloud; None = tts_settings.skip_characters
     skip_chapters: str = ""  # numbers, ranges and parts of titles: "1-3, 7, Appendix"
     skip_front_matter: bool = True  # leave out cover, table of contents, copyright page, index, ...
+    pdf_pages: str = ""  # pages to keep, in this order: "3, 1-2, 5-"; "" = all
+    pdf_rotate: int = 0  # 90, 180 or 270 degrees clockwise
+    pdf_split_every: int = 0  # pages per file; 0 = one file
+    pdf_compress: str = ""  # high, medium or small
+    split_parts: int = 0  # number of files a text is split into
+
+
+class FinalizeUploadPayload(TaskPayload):
+    upload_id: str
+    original_filename: str
+    total_chunks: int
     callback_url: Optional[str] = None  # For API chunked uploads
+
+
+class PdfPage(BaseModel):
+    job_id: str
+    page: int
+    rotate: int = 0
+
+
+class PdfEditPayload(BaseModel):
+    pages: List[PdfPage]
+    split_every: int = 0
+    compress: str = ""
+    name: str = ""
 
 
 class TranscribeUrlPayload(BaseModel):
@@ -267,6 +318,17 @@ def create_job(db: Session, job: JobCreate) -> Job:
     db.commit()
     db.refresh(db_job)
     return db_job
+
+
+def save_job(db: Session, job: JobCreate) -> Job:
+    """Creates the job, or fills in the details of a pipeline step that was waiting."""
+    existing = get_job(db, job.id)
+    if existing is None:
+        return create_job(db, job)
+    for key, value in job.model_dump(exclude_none=True).items():
+        setattr(existing, key, value)
+    db.commit()
+    return existing
 
 
 def update_job_status(

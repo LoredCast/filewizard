@@ -76,6 +76,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const previewDialog = document.getElementById('preview-dialog');
     const previewDialogFilename = document.getElementById('preview-dialog-filename');
     const previewDialogContent = document.getElementById('preview-dialog-content');
+    const previewDialogNote = document.getElementById('preview-dialog-note');
+    const previewDialogEditor = document.getElementById('preview-dialog-editor');
+    const previewDialogMedia = document.getElementById('preview-dialog-media');
+    const previewSaveBtn = document.getElementById('preview-save-btn');
+    const previewEditPagesBtn = document.getElementById('preview-edit-pages-btn');
     const previewCopyBtn = document.getElementById('preview-copy-btn');
     const previewDownloadLink = document.getElementById('preview-download-link');
     const previewCloseBtn = document.getElementById('preview-close-btn');
@@ -83,7 +88,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Drag and Drop Elements
     const dragOverlay = document.getElementById('drag-overlay');
     const actionDialog = document.getElementById('action-dialog');
-    const dialogFileCount = document.getElementById('dialog-file-count');
+    const dialogTitle = document.getElementById('dialog-title');
+    const dialogDescription = document.getElementById('dialog-description');
     const dialogInitialView = document.getElementById('dialog-initial-actions');
     const dialogConvertView = document.getElementById('dialog-convert-view');
     const dialogOcrView = document.getElementById('dialog-ocr-view');
@@ -93,6 +99,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const dialogOcrBtn = document.getElementById('dialog-action-ocr');
     const dialogTranscribeBtn = document.getElementById('dialog-action-transcribe');
     const dialogTtsBtn = document.getElementById('dialog-action-tts');
+    const dialogPdfBtn = document.getElementById('dialog-action-pdf');
+    const dialogSplitBtn = document.getElementById('dialog-action-split');
+    const dialogPdfView = document.getElementById('dialog-pdf-view');
+    const dialogSplitView = document.getElementById('dialog-split-view');
     const dialogCancelBtn = document.getElementById('dialog-action-cancel');
     const dialogStartConversionBtn = document.getElementById('dialog-start-conversion');
     const dialogStartOcrBtn = document.getElementById('dialog-start-ocr');
@@ -123,6 +133,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let ocrDefaultLanguages = ['eng'];
     let ttsModelsCache = [];
     let stagedFiles = null;
+    let stagedJob = null; // the action dialog is open for the result of this job, not for files
+    let previewedJob = null;
+    let pdfEditor = null;
+    const pdfActionChoices = {}; // by prefix: main form and dialog
     let sessionExpired = false;
 
     // Job history: id -> { job, signature } of every rendered job.
@@ -133,6 +147,15 @@ document.addEventListener('DOMContentLoaded', () => {
         'Successfully generated audio.',
         'Successfully created academic PDF.',
     ]);
+    const PREVIEW_EXTENSIONS = new Set(window.APP_CONFIG.previewExtensions || []);
+    const TASK_LABELS = {
+        academic_pandoc: 'Academic PDF', tts: 'Synthesize Speech', unzip: 'Unpack ZIP', pdf: 'PDF Tools', split_text: 'Split Text',
+        ocr: 'OCR', conversion: 'Convert', transcription: 'Transcription',
+    };
+    const PDF_ACTIONS = { edit: 'Arrange or merge pages', split: 'Split into files', rotate: 'Rotate', compress: 'Compress' };
+    const PDF_BUTTONS = { edit: 'Open Editor', split: 'Split PDF', rotate: 'Rotate PDF', compress: 'Compress PDF' };
+    const TEXT_EXTENSIONS = ['.txt', '.md', '.markdown'];
+    const MEDIA_EXTENSION_RE = /\.(mp3|wav|m4a|m4b|aac|flac|ogg|opus|wma|mp4|m4v|mkv|webm|mov|avi)$/;
     const renderedJobs = new Map();
     let newestUpdateMs = null; // newest updated_at seen, the cursor for incremental polling
     let historyOffset = 0;
@@ -393,12 +416,32 @@ document.addEventListener('DOMContentLoaded', () => {
         return [job.status, job.progress, job.updated_at, job.error_message, job.output_filesize, job.processed_filepath, job.result_preview, job.original_filename].join('|');
     }
 
+    // Name of the file a job produces, also before it is finished: "talk.mp3" transcribed is "talk.txt".
+    function resultName(job) {
+        const extension = getFileExtension(processedBasename(job)) || (job.task_type === 'transcription' ? '.txt' : '');
+        const name = job.original_filename || 'result';
+        const stem = /^https?:/.test(name) ? 'recording' : name.replace(/\.[^.]*$/, '') || name;
+        return `${stem}${extension}`;
+    }
+
+    function canContinue(job) {
+        return job.task_type !== 'unzip' && (ACTIVE_STATUSES.has(job.status) || (job.status === 'completed' && Boolean(job.processed_filepath)))
+            && continuationTasks(job).length > 0;
+    }
+
+    function canPreview(job) {
+        return job.task_type !== 'unzip' && job.status === 'completed' && PREVIEW_EXTENSIONS.has(getFileExtension(processedBasename(job)));
+    }
+
     function taskTypeLabel(job) {
+        return (job.source_job_id ? '↳ ' : '') + plainTaskTypeLabel(job);
+    }
+
+    function plainTaskTypeLabel(job) {
         if (job.task_type === 'conversion' && job.processed_filepath) {
             return `Convert to ${job.processed_filepath.split('.').pop().toUpperCase()}`;
         }
-        const labels = { academic_pandoc: 'Academic PDF', tts: 'Synthesize Speech', unzip: 'Unpack ZIP' };
-        if (labels[job.task_type]) return labels[job.task_type];
+        if (TASK_LABELS[job.task_type]) return TASK_LABELS[job.task_type];
         return job.task_type ? job.task_type.charAt(0).toUpperCase() + job.task_type.slice(1) : '';
     }
 
@@ -421,18 +464,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function actionCellHtml(job) {
         const jobId = escapeHtml(job.id);
+        const continueBtn = canContinue(job)
+            ? `<button type="button" class="preview-button continue-button" data-continue-job-id="${jobId}" title="${job.status === 'completed' ? 'Use the result in another task' : 'Add a task for the result'}" aria-label="Continue with the result"><i class="fa">&#xf061;</i></button>`
+            : '';
         if (ACTIVE_STATUSES.has(job.status)) {
-            return `<button class="cancel-button" data-job-id="${jobId}" title="Cancel"><i class="fa">&#xf00d;</i></button>`;
+            return `${continueBtn}<button class="cancel-button" data-job-id="${jobId}" title="Cancel"><i class="fa">&#xf00d;</i></button>`;
         }
         if (job.status === 'completed') {
-            const previewBtn = hasUsefulPreview(job)
+            const previewBtn = hasUsefulPreview(job) || canPreview(job)
                 ? `<button type="button" class="preview-button" data-preview-job-id="${jobId}" title="Preview output"><i class="fa">&#xf06e;</i></button>`
                 : '';
             if (job.task_type === 'unzip') {
                 return `${previewBtn}<a href="${escapeHtml(apiUrl('/download/zip-batch') + '/' + encodeURIComponent(job.id))}" class="download-button" download><i class="fa">&#xf019;</i> Batch</a>`;
             }
             if (job.processed_filepath) {
-                return `${previewBtn}<a href="${escapeHtml(apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job)))}" class="download-button" download><i class="fa">&#xf019;</i></a>`;
+                return `${previewBtn}${continueBtn}<a href="${escapeHtml(apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job)))}" class="download-button" download><i class="fa">&#xf019;</i></a>`;
             }
             if (previewBtn) return previewBtn;
         } else if (job.status === 'failed') {
@@ -457,6 +503,13 @@ document.addEventListener('DOMContentLoaded', () => {
             ? `<div class="detail-item">
                     <span class="detail-label">Download:</span>
                     <a class="detail-value details-download-link" href="${escapeHtml(apiUrl('/download') + '/' + encodeURIComponent(processedName))}" download>${escapeHtml(processedName)}</a>
+               </div>`
+            : '';
+        const source = job.source_job_id && renderedJobs.get(job.source_job_id);
+        const sourceHtml = source
+            ? `<div class="detail-item">
+                    <span class="detail-label">Input:</span>
+                    <span class="detail-value">Result of ${escapeHtml(plainTaskTypeLabel(source.job))}, ${escapeHtml(source.job.original_filename || '')}</span>
                </div>`
             : '';
         const errorHtml = job.error_message
@@ -488,6 +541,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <span class="detail-label">Processed File:</span>
                         <span class="detail-value">${escapeHtml(processedName || 'Not available')}</span>
                     </div>
+                    ${sourceHtml}
                     ${downloadHtml}
                     ${errorHtml}
                 </div>
@@ -628,29 +682,130 @@ document.addEventListener('DOMContentLoaded', () => {
         return changed;
     }
 
-    function openPreviewModal(jobId) {
-        const entry = renderedJobs.get(jobId);
-        if (!entry || !previewDialog || !previewDialogContent) return;
-        const job = entry.job;
-        if (previewDialogFilename) previewDialogFilename.textContent = job.original_filename || job.id;
-        previewDialogContent.textContent = job.result_preview || '';
-        if (previewDownloadLink) {
-            if (job.task_type === 'unzip') {
-                previewDownloadLink.href = apiUrl('/download/zip-batch') + '/' + encodeURIComponent(job.id);
-                previewDownloadLink.style.display = 'inline-block';
-            } else if (job.processed_filepath) {
-                previewDownloadLink.href = apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job));
-                previewDownloadLink.style.display = 'inline-block';
-            } else {
-                previewDownloadLink.style.display = 'none';
-            }
-        }
-        if (previewCopyBtn) previewCopyBtn.textContent = 'Copy';
-        previewDialog.classList.add('visible');
+    function showPreviewText(text) {
+        previewDialogContent.textContent = text;
+        previewDialogContent.hidden = !text;
+        previewCopyBtn.hidden = !text;
     }
 
+    function showPreviewNote(text) {
+        previewDialogNote.textContent = text;
+        previewDialogNote.hidden = !text;
+    }
+
+    function previewIsChanged() {
+        return !previewDialogEditor.hidden && previewDialogEditor.value !== previewDialogEditor.defaultValue;
+    }
+
+    async function openPreviewModal(jobId) {
+        const entry = renderedJobs.get(jobId);
+        if (!entry) return;
+        const job = entry.job;
+        previewedJob = job;
+        previewDialogFilename.textContent = canPreview(job) ? resultName(job) : (job.original_filename || job.id);
+        previewDialogEditor.hidden = previewDialogMedia.hidden = previewSaveBtn.hidden = previewEditPagesBtn.hidden = true;
+        previewDialogMedia.replaceChildren();
+        previewCopyBtn.textContent = 'Copy';
+        if (job.task_type === 'unzip') {
+            previewDownloadLink.href = apiUrl('/download/zip-batch') + '/' + encodeURIComponent(job.id);
+        } else if (job.processed_filepath) {
+            previewDownloadLink.href = apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job));
+        }
+        previewDownloadLink.style.display = job.processed_filepath || job.task_type === 'unzip' ? 'inline-block' : 'none';
+        previewDialog.classList.add('visible');
+        const summary = hasUsefulPreview(job) ? job.result_preview : '';
+        if (!canPreview(job)) {
+            showPreviewNote('');
+            showPreviewText(summary);
+            return;
+        }
+
+        showPreviewText('');
+        showPreviewNote('Loading…');
+        const isCurrent = () => previewedJob === job && previewDialog.classList.contains('visible');
+        try {
+            const response = await authFetch(`/preview/${encodeURIComponent(job.id)}`);
+            if (!response.ok) throw new Error(await errorDetail(response, 'The file could not be loaded.'));
+            const info = await response.json();
+            if (!isCurrent()) return;
+            showPreviewNote('');
+            showPreviewContent(job, info, summary);
+        } catch (error) {
+            if (isCurrent() && error.message !== 'Session expired') showPreviewNote(error.message);
+        }
+    }
+
+    function showPreviewContent(job, info, summary) {
+        const jobUrl = apiUrl(`/preview/${encodeURIComponent(job.id)}`);
+        if (info.kind === 'text') {
+            previewDialogEditor.value = previewDialogEditor.defaultValue = info.text;
+            previewDialogEditor.readOnly = info.truncated;
+            previewDialogEditor.hidden = previewCopyBtn.hidden = false;
+            previewDialogEditor.scrollTop = 0;
+            previewSaveBtn.hidden = info.truncated;
+            previewSaveBtn.disabled = true;
+            if (info.truncated) showPreviewNote('This is the beginning of the file. It is too large to edit here.');
+            return;
+        }
+        if (info.kind === 'pdf') {
+            for (let page = 1; page <= info.pages; page++) {
+                const image = document.createElement('img');
+                image.className = 'preview-page';
+                image.loading = 'lazy';
+                image.alt = `Page ${page} of ${info.pages}`;
+                image.src = `${jobUrl}/pages/${page}?size=1400`;
+                previewDialogMedia.append(image);
+            }
+            previewEditPagesBtn.hidden = false;
+        } else if (['image', 'audio', 'video'].includes(info.kind)) {
+            const element = document.createElement(info.kind === 'image' ? 'img' : info.kind);
+            if (info.kind === 'image') element.alt = resultName(job);
+            else element.controls = true;
+            element.addEventListener('error', () => showPreviewNote('Your browser cannot show this file. You can download it.'));
+            element.src = `${jobUrl}/file`;
+            previewDialogMedia.append(element);
+            if (info.kind === 'audio' && summary) showPreviewText(summary); // the chapters of an audiobook
+        } else {
+            showPreviewNote(info.reason || 'This file cannot be shown here. You can download it.');
+            showPreviewText(summary);
+            return;
+        }
+        previewDialogMedia.hidden = false;
+        previewDialogMedia.scrollTop = 0;
+    }
+
+    // Returns false if the user wants to keep editing.
     function closePreviewModal() {
-        if (previewDialog) previewDialog.classList.remove('visible');
+        if (previewIsChanged() && !confirm('Close without saving your changes?')) return false;
+        previewDialog.classList.remove('visible');
+        previewDialogMedia.replaceChildren(); // stops playing
+        previewDialogEditor.value = previewDialogEditor.defaultValue = '';
+        previewedJob = null;
+        return true;
+    }
+
+    async function savePreviewText() {
+        const job = previewedJob, text = previewDialogEditor.value;
+        previewSaveBtn.disabled = true;
+        previewSaveBtn.textContent = 'Saving…';
+        try {
+            const response = await authFetch(`/preview/${encodeURIComponent(job.id)}/text`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
+            });
+            if (!response.ok) throw new Error(await errorDetail(response, 'The file could not be saved.'));
+            if (previewedJob === job) {
+                const typed = previewDialogEditor.value;
+                previewDialogEditor.defaultValue = text;
+                previewDialogEditor.value = typed; // may have changed while it was saved
+            }
+            requestPoll(0);
+            pollForJobUpdates(); // the new size
+        } catch (error) {
+            if (error.message !== 'Session expired') alert(error.message);
+        } finally {
+            previewSaveBtn.textContent = 'Save';
+            previewSaveBtn.disabled = !previewIsChanged();
+        }
     }
 
     function removeJobRows(jobId) {
@@ -678,6 +833,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (taskType === 'ocr' && ocrExtensions.length && extension !== '.zip' && !ocrExtensions.includes(extension)) {
             return `OCR needs a PDF or an image (${ocrExtensions.join(', ')}).`;
         }
+        if (taskType === 'pdf' && !['.pdf', '.zip'].includes(extension)) return 'The PDF tools need PDF files.';
+        if (taskType === 'split_text' && ![...TEXT_EXTENSIONS, '.zip'].includes(extension)) return 'Only TXT and MD files can be split.';
         return '';
     }
 
@@ -686,7 +843,7 @@ document.addEventListener('DOMContentLoaded', () => {
         row.id = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
         row.className = 'upload-row';
         const escapedFilename = escapeHtml(file.name);
-        const taskLabel = escapeHtml(taskType.charAt(0).toUpperCase() + taskType.slice(1));
+        const taskLabel = escapeHtml(TASK_LABELS[taskType] || taskType);
         row.innerHTML = `
             <td data-label="Select"><span class="cell-value">-</span></td>
             <td data-label="File"><span class="cell-value" title="${escapedFilename}">${escapedFilename}</span></td>
@@ -730,24 +887,60 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // Sends the file and returns the number of chunks.
+    async function transferFile(file, uploadId, signal, onProgress) {
+        const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+        for (let chunkNumber = 0; chunkNumber < totalChunks; chunkNumber++) {
+            const start = chunkNumber * CHUNK_SIZE;
+            const formData = new FormData();
+            formData.append('chunk', file.slice(start, Math.min(start + CHUNK_SIZE, file.size)), file.name);
+            formData.append('upload_id', uploadId);
+            formData.append('chunk_number', chunkNumber);
+            await uploadChunk(formData, signal);
+            onProgress(Math.round(((chunkNumber + 1) / totalChunks) * 100));
+        }
+        return totalChunks;
+    }
+
+    async function finalizeUpload(file, uploadId, totalChunks, taskType, options = {}) {
+        const response = await authFetch('/upload/finalize', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ upload_id: uploadId, original_filename: file.name, total_chunks: totalChunks, task_type: taskType, ...options }),
+        });
+        if (!response.ok) throw new Error(await errorDetail(response, 'Finalization failed'));
+        return response.json();
+    }
+
+    // For the page editor: stores a PDF on the server without starting a task.
+    async function uploadPdf(file, onProgress) {
+        const problem = getFileExtension(file.name) === '.pdf' ? uploadProblem(file, 'pdf') : 'This is not a PDF.';
+        if (problem) throw new Error(problem);
+        const uploadId = `pdf-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+        const totalChunks = await transferFile(file, uploadId, new AbortController().signal, onProgress);
+        return finalizeUpload(file, uploadId, totalChunks, 'source');
+    }
+
+    // Shows a job that was just created.
+    function showNewJob(job) {
+        if (jobMatchesFilters(job)) {
+            if (!job.parent_job_id && !renderedJobs.has(job.id)) historyOffset++;
+            renderJobRow(job);
+        }
+        syncEmptyHistoryRow();
+        handleSelectionChange();
+        requestPoll();
+    }
+
     async function uploadFileInChunks(entry) {
         const { file, taskType, options, row, controller } = entry;
         const uploadId = row.id;
-        const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+        let totalChunks;
         const statusCell = row.querySelector('.status-cell-value');
         statusCell.innerHTML = `<span class="job-status-badge status-uploading">uploading</span>${progressBarHtml(0)}`;
         const progressBar = statusCell.querySelector('.progress-bar');
 
         try {
-            for (let chunkNumber = 0; chunkNumber < totalChunks; chunkNumber++) {
-                const start = chunkNumber * CHUNK_SIZE;
-                const formData = new FormData();
-                formData.append('chunk', file.slice(start, Math.min(start + CHUNK_SIZE, file.size)), file.name);
-                formData.append('upload_id', uploadId);
-                formData.append('chunk_number', chunkNumber);
-                await uploadChunk(formData, controller.signal);
-                progressBar.style.width = `${Math.round(((chunkNumber + 1) / totalChunks) * 100)}%`;
-            }
+            totalChunks = await transferFile(file, uploadId, controller.signal, percent => { progressBar.style.width = `${percent}%`; });
         } catch (error) {
             if (controller.signal.aborted) return;
             console.error(`Error uploading ${file.name}:`, error);
@@ -758,20 +951,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Finalize the upload. Not retried: a repeated finalize can't tell whether the first one created the job.
         if (controller.signal.aborted) return;
         try {
-            const finalizePayload = { upload_id: uploadId, original_filename: file.name, total_chunks: totalChunks, task_type: taskType, ...options };
-            const finalizeResponse = await authFetch('/upload/finalize', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(finalizePayload),
-            });
-            if (!finalizeResponse.ok) throw new Error(await errorDetail(finalizeResponse, 'Finalization failed'));
-            const job = await finalizeResponse.json();
+            const job = await finalizeUpload(file, uploadId, totalChunks, taskType, options);
             row.remove();
-            if (jobMatchesFilters(job)) {
-                if (!job.parent_job_id && !renderedJobs.has(job.id)) historyOffset++;
-                renderJobRow(job);
-            }
-            syncEmptyHistoryRow();
-            handleSelectionChange();
-            requestPoll();
+            showNewJob(job);
         } catch (error) {
             console.error('Error finalizing upload:', error);
             if (error.message !== 'Session expired') showUploadFailure(row, 'Finalization Failed', error.message);
@@ -835,6 +1017,97 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
+    // The fields of the PDF tools; the main form and the dialog have the same.
+    function pdfAction(prefix) {
+        return document.getElementById(`${prefix}-pdf-action`).value;
+    }
+
+    function showPdfFields(prefix) {
+        const action = pdfAction(prefix);
+        document.querySelectorAll(`[data-pdf-field^="${prefix}-"]`).forEach(field => { field.hidden = field.dataset.pdfField !== `${prefix}-${action}`; });
+        document.getElementById(prefix === 'main' ? 'start-pdf-btn' : 'dialog-start-pdf').textContent = PDF_BUTTONS[action];
+    }
+
+    // Arranging pages needs the finished PDF, so it is left out for a job that is still running.
+    function setPdfActions(prefix, withEditor = true) {
+        const actions = Object.keys(PDF_ACTIONS).filter(action => withEditor || action !== 'edit');
+        pdfActionChoices[prefix].clearStore();
+        pdfActionChoices[prefix].setChoices(actions.map((value, index) => ({ value, label: PDF_ACTIONS[value], selected: index === 0 })), 'value', 'label', true);
+        showPdfFields(prefix);
+    }
+
+    function wholeNumber(id, name) {
+        const input = document.getElementById(id);
+        if (input.value && input.checkValidity()) return Number(input.value);
+        alert(`${name} must be a whole number from ${input.min} to ${input.max}.`);
+        return null;
+    }
+
+    function pdfOptions(prefix) {
+        const action = pdfAction(prefix);
+        if (action === 'rotate') return { pdf_rotate: Number(document.getElementById(`${prefix}-pdf-rotate`).value) };
+        if (action === 'compress') return { pdf_compress: document.getElementById(`${prefix}-pdf-compress`).value };
+        const every = wholeNumber(`${prefix}-pdf-split-every`, 'Pages per file');
+        return every && { pdf_split_every: every };
+    }
+
+    function splitOptions(prefix) {
+        const parts = wholeNumber(`${prefix}-split-parts`, 'The number of files');
+        return parts && { split_parts: parts };
+    }
+
+    // --- Voice samples ---
+    const voicePlayer = new Audio();
+    let voiceSampleRequest = 0;
+    const sampleButtons = document.querySelectorAll('.voice-sample-button');
+
+    function setSampleState(state, button = null) {
+        sampleButtons.forEach(b => {
+            const own = b === button ? state : 'idle';
+            b.classList.toggle('loading', own === 'loading');
+            b.querySelector('.fa').textContent = { idle: '\uf04b', loading: '\uf110', playing: '\uf04d' }[own];
+            b.title = { idle: 'Listen to this voice', loading: 'Preparing the sample. A voice used for the first time is downloaded.', playing: 'Stop' }[own];
+            b.dataset.state = own;
+        });
+    }
+
+    function stopVoiceSample() {
+        voiceSampleRequest++;
+        voicePlayer.pause();
+        setSampleState('idle');
+    }
+
+    async function playVoiceSample(button) {
+        const wasActive = button.dataset.state && button.dataset.state !== 'idle';
+        stopVoiceSample();
+        if (wasActive) return;
+        const choices = button.dataset.voiceSelect === 'main' ? ttsChoices : dialogTtsChoices;
+        const voice = choices ? choices.getValue(true) : '';
+        if (!voice) return alert('Please select a voice first.');
+        const request = voiceSampleRequest;
+        const url = `/api/v1/tts-voices/sample?voice=${encodeURIComponent(voice)}`;
+        setSampleState('loading', button);
+        try {
+            for (;;) {
+                const response = await authFetch(url);
+                if (request !== voiceSampleRequest) return;
+                if (response.status === 200) break;
+                if (response.status !== 202) throw new Error(await errorDetail(response, 'The sample could not be made.'));
+                await sleep(700);
+                if (request !== voiceSampleRequest) return;
+            }
+            voicePlayer.src = apiUrl(url);
+            setSampleState('playing', button);
+            await voicePlayer.play();
+        } catch (error) {
+            if (request !== voiceSampleRequest) return;
+            setSampleState('idle');
+            // Some browsers only play right after a click; the sample is ready for the next one.
+            if (error.name === 'NotAllowedError') button.title = 'The sample is ready. Click to play it.';
+            else if (error.message !== 'Session expired') alert(error.message);
+        }
+    }
+
     async function handleUrlTranscription() {
         const url = urlInput.value.trim();
         if (!url) return alert('Please enter a link first.');
@@ -886,11 +1159,30 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (taskType === 'ocr') {
             options.ocr_language = selectedOcrLanguage();
             savePrefs({ ocrLanguages: options.ocr_language ? options.ocr_language.split('+') : [] });
+        } else if (taskType === 'pdf') {
+            return pdfOptions('main');
+        } else if (taskType === 'split_text') {
+            return splitOptions('main');
         }
         return options;
     }
 
+    function openPdfEditorWith(files) {
+        const other = files.find(file => getFileExtension(file.name) !== '.pdf');
+        if (other) return alert(`The page editor needs PDF files; "${other.name}" is not one.`);
+        pdfEditor.open({ files });
+        return true;
+    }
+
     function handleTaskRequest(taskType) {
+        if (taskType === 'pdf' && pdfAction('main') === 'edit') {
+            // Files can also be added in the editor.
+            if (openPdfEditorWith(Array.from(mainFileInput.files))) {
+                mainFileInput.value = '';
+                updateFileName(mainFileInput, mainFileName);
+            }
+            return;
+        }
         if (mainFileInput.files.length === 0) return alert('Please choose one or more files first.');
         const options = taskOptionsFromMainForm(taskType);
         if (!options) return;
@@ -962,10 +1254,62 @@ document.addEventListener('DOMContentLoaded', () => {
         if (dialogOcrView) dialogOcrView.style.display = viewName === 'ocr' ? 'block' : 'none';
         if (dialogTranscribeView) dialogTranscribeView.style.display = viewName === 'transcribe' ? 'block' : 'none';
         dialogTtsView.style.display = viewName === 'tts' ? 'block' : 'none';
+        dialogPdfView.style.display = viewName === 'pdf' ? 'block' : 'none';
+        dialogSplitView.style.display = viewName === 'split' ? 'block' : 'none';
+        if (viewName !== 'tts') stopVoiceSample();
+    }
+
+    // The tasks that can use the result of a job. A ZIP is processed file by file.
+    function continuationTasks(job) {
+        const name = resultName(job), extension = getFileExtension(name);
+        if (!extension) return [];
+        const isZip = extension === '.zip';
+        const tasks = [];
+        const tools = window.APP_CONFIG.conversionTools || {};
+        if (isZip || Object.values(tools).some(tool => (tool.supported_input || []).includes(extension))) tasks.push('conversion');
+        if (isZip || (UPLOAD_LIMITS.ocr_extensions || []).includes(extension)) tasks.push('ocr');
+        if (isZip || MEDIA_EXTENSION_RE.test(extension)) tasks.push('transcription');
+        if (isZip || (UPLOAD_LIMITS.tts_extensions || []).includes(extension)) tasks.push('tts');
+        if (isZip || extension === '.pdf') tasks.push('pdf');
+        if (isZip || TEXT_EXTENSIONS.includes(extension)) tasks.push('split_text');
+        return tasks;
+    }
+
+    function showContinueDialog(jobId) {
+        const entry = renderedJobs.get(jobId);
+        if (!entry) return;
+        stagedJob = entry.job;
+        stagedFiles = [{ name: resultName(entry.job) }];
+        showActionDialog();
+    }
+
+    async function queueNextStep(job, taskType, options) {
+        try {
+            const response = await authFetch(`/api/v1/jobs/${encodeURIComponent(job.id)}/next`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task_type: taskType, ...options }),
+            });
+            if (!response.ok) throw new Error(await errorDetail(response, 'The task could not be added.'));
+            showNewJob(await response.json());
+        } catch (error) {
+            if (error.message !== 'Session expired') alert(error.message);
+        }
     }
 
     function showActionDialog() {
-        dialogFileCount.textContent = stagedFiles.length;
+        const every = extensions => stagedFiles.every(file => extensions.includes(getFileExtension(file.name)));
+        const tasks = stagedJob ? continuationTasks(stagedJob) : ['conversion', 'ocr', 'transcription', 'tts',
+            ...(every(['.pdf', '.zip']) ? ['pdf'] : []), ...(every([...TEXT_EXTENSIONS, '.zip']) ? ['split_text'] : [])];
+        dialogTitle.textContent = stagedJob ? 'Continue With the Result' : 'Choose Action';
+        if (!stagedJob) {
+            dialogDescription.textContent = `${stagedFiles.length} file${stagedFiles.length === 1 ? '' : 's'} dropped. What would you like to do?`;
+        } else {
+            const name = stagedFiles[0].name;
+            dialogDescription.textContent = stagedJob.status === 'completed' ? `What should happen with ${name}?` : `What should happen with ${name} when it is ready?`;
+        }
+        const buttons = { conversion: dialogConvertBtn, ocr: dialogOcrBtn, transcription: dialogTranscribeBtn, tts: dialogTtsBtn, pdf: dialogPdfBtn, split_text: dialogSplitBtn };
+        Object.entries(buttons).forEach(([task, button]) => { button.hidden = !tasks.includes(task); });
+        // The editor works on finished PDFs, not on the files in a ZIP.
+        setPdfActions('dialog', every(['.pdf']) && (!stagedJob || stagedJob.status === 'completed'));
 
         if (dialogConversionChoices) dialogConversionChoices.destroy();
         dialogConversionChoices = new Choices(dialogOutputFormatSelect, { searchEnabled: true, itemSelectText: 'Select', shouldSort: false, placeholder: true, placeholderValue: 'Select a format...' });
@@ -1014,7 +1358,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function closeActionDialog() {
         actionDialog.classList.remove('visible');
+        stopVoiceSample();
         stagedFiles = null;
+        stagedJob = null;
         if (dialogConversionChoices) { dialogConversionChoices.destroy(); dialogConversionChoices = null; }
         if (dialogOcrLanguageChoices) { dialogOcrLanguageChoices.destroy(); dialogOcrLanguageChoices = null; }
         if (dialogModelSizeChoices) { dialogModelSizeChoices.destroy(); dialogModelSizeChoices = null; }
@@ -1040,8 +1386,20 @@ document.addEventListener('DOMContentLoaded', () => {
             Object.assign(options, ttsOptions('dialog'));
         } else if (action === 'ocr') {
             options.ocr_language = selectedOcrLanguageFrom(dialogOcrLanguageChoices) || selectedOcrLanguage();
+        } else if (action === 'pdf') {
+            if (pdfAction('dialog') === 'edit') {
+                if (stagedJob) pdfEditor.open({ jobs: [{ ...stagedJob, original_filename: stagedFiles[0].name }] });
+                else if (!openPdfEditorWith(stagedFiles)) return;
+                closeActionDialog();
+                return;
+            }
+            options = pdfOptions('dialog');
+        } else if (action === 'split_text') {
+            options = splitOptions('dialog');
         }
-        stagedFiles.forEach(file => queueUpload(file, action, options));
+        if (!options) return;
+        if (stagedJob) queueNextStep(stagedJob, action, options);
+        else stagedFiles.forEach(file => queueUpload(file, action, options));
         closeActionDialog();
     }
 
@@ -1145,6 +1503,16 @@ document.addEventListener('DOMContentLoaded', () => {
             // The select keeps its value, so ttsOptions() reads it as before.
             new Choices(document.getElementById(`${prefix}-tts-format-select`), { searchEnabled: false, shouldSort: false, itemSelectText: '' });
         }
+
+        for (const prefix of ['main', 'dialog']) {
+            const options = { searchEnabled: false, shouldSort: false, itemSelectText: '' };
+            pdfActionChoices[prefix] = new Choices(document.getElementById(`${prefix}-pdf-action`), options);
+            new Choices(document.getElementById(`${prefix}-pdf-rotate`), options);
+            new Choices(document.getElementById(`${prefix}-pdf-compress`), options);
+            setPdfActions(prefix);
+            document.getElementById(`${prefix}-pdf-action`).addEventListener('change', () => showPdfFields(prefix));
+        }
+        pdfEditor = window.createPdfEditor({ authFetch, apiUrl, errorDetail, uploadPdf, onCreated: showNewJob });
 
         if (mainOcrLanguageSelect) {
             ocrLanguageChoices = new Choices(mainOcrLanguageSelect, { removeItemButton: true, searchEnabled: true, itemSelectText: '', shouldSort: true, placeholder: true, placeholderValue: 'Server default' });
@@ -1370,6 +1738,10 @@ document.addEventListener('DOMContentLoaded', () => {
         startOcrBtn.addEventListener('click', () => handleTaskRequest('ocr'));
         startTranscriptionBtn.addEventListener('click', () => handleTaskRequest('transcription'));
         startTtsBtn.addEventListener('click', () => handleTaskRequest('tts'));
+        document.getElementById('start-pdf-btn').addEventListener('click', () => handleTaskRequest('pdf'));
+        document.getElementById('start-split-btn').addEventListener('click', () => handleTaskRequest('split_text'));
+        sampleButtons.forEach(button => button.addEventListener('click', () => playVoiceSample(button)));
+        voicePlayer.addEventListener('ended', () => setSampleState('idle'));
         if (startUrlTranscriptionBtn) {
             startUrlTranscriptionBtn.addEventListener('click', handleUrlTranscription);
             urlInput.addEventListener('keydown', e => {
@@ -1389,6 +1761,11 @@ document.addEventListener('DOMContentLoaded', () => {
         jobListBody.addEventListener('change', e => e.target.classList.contains('job-checkbox') && handleSelectionChange());
         jobListBody.addEventListener('click', e => {
             const button = e.target.closest('button');
+            if (button && button.dataset.continueJobId) {
+                e.preventDefault();
+                showContinueDialog(button.dataset.continueJobId);
+                return;
+            }
             if (button && button.classList.contains('preview-button')) {
                 e.preventDefault();
                 if (button.dataset.previewJobId) openPreviewModal(button.dataset.previewJobId);
@@ -1424,6 +1801,12 @@ document.addEventListener('DOMContentLoaded', () => {
         dialogOcrBtn.addEventListener('click', () => showDialogView('ocr'));
         dialogTranscribeBtn.addEventListener('click', () => showDialogView('transcribe'));
         dialogTtsBtn.addEventListener('click', () => showDialogView('tts'));
+        dialogPdfBtn.addEventListener('click', () => showDialogView('pdf'));
+        dialogSplitBtn.addEventListener('click', () => showDialogView('split'));
+        document.getElementById('dialog-back-pdf').addEventListener('click', () => showDialogView('initial'));
+        document.getElementById('dialog-back-split').addEventListener('click', () => showDialogView('initial'));
+        document.getElementById('dialog-start-pdf').addEventListener('click', () => handleDialogAction('pdf'));
+        document.getElementById('dialog-start-split').addEventListener('click', () => handleDialogAction('split_text'));
         dialogBackBtn.addEventListener('click', () => showDialogView('initial'));
         if (dialogBackOcrBtn) dialogBackOcrBtn.addEventListener('click', () => showDialogView('initial'));
         if (dialogBackTranscribeBtn) dialogBackTranscribeBtn.addEventListener('click', () => showDialogView('initial'));
@@ -1439,15 +1822,22 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (e.target === previewDialog) closePreviewModal();
             });
         }
+        previewSaveBtn.addEventListener('click', savePreviewText);
+        previewDialogEditor.addEventListener('input', () => { previewSaveBtn.disabled = !previewIsChanged(); });
+        previewEditPagesBtn.addEventListener('click', () => {
+            const job = previewedJob;
+            if (closePreviewModal()) pdfEditor.open({ jobs: [{ ...job, original_filename: resultName(job) }] });
+        });
         if (previewCopyBtn && previewDialogContent) {
             previewCopyBtn.addEventListener('click', async () => {
-                const text = previewDialogContent.textContent || '';
+                const text = previewDialogEditor.hidden ? previewDialogContent.textContent : previewDialogEditor.value;
                 if (!text) return;
                 try {
                     await navigator.clipboard.writeText(text);
                     previewCopyBtn.textContent = 'Copied!';
                     setTimeout(() => { previewCopyBtn.textContent = 'Copy'; }, 2000);
                 } catch (e) {
+                    if (!previewDialogEditor.hidden) return previewDialogEditor.select();
                     const sel = window.getSelection();
                     const range = document.createRange();
                     range.selectNodeContents(previewDialogContent);
@@ -1491,6 +1881,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.addEventListener('keydown', e => {
             if (e.key === 'Escape') {
                 if (previewDialog && previewDialog.classList.contains('visible')) closePreviewModal();
+                else if (pdfEditor && pdfEditor.isOpen()) pdfEditor.close();
                 else if (actionDialog.classList.contains('visible')) closeActionDialog();
             }
         });

@@ -211,8 +211,13 @@ header p {
     z-index: 3;
 }
 
+/* The same size as the other texts at the bottom; its padding is in em, so this also puts it on their line. */
+.header-actions .user-info-container,
+.user-info-container .settings-link {
+    font-size: 0.7rem;
+}
+
 .user-info {
-    font-size: 0.9rem;
     color: var(--muted-text);
 }
 .settings-link {
@@ -402,8 +407,81 @@ input[type="file"] {
     margin-bottom: 0.8rem;
 }
 
-.dialog-tts-options {
+.dialog-fields {
     text-align: left;
+    margin-bottom: 1rem;
+}
+
+/* A voice and the button to listen to it */
+.voice-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: stretch;
+}
+.voice-row .choices {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+.icon-button {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    color: var(--text-color);
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 600;
+    padding: 0.4rem 0.7rem;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.icon-button:hover:not(:disabled) {
+    background-color: var(--primary-hover);
+    border-color: var(--primary-hover);
+}
+.icon-button:disabled {
+    cursor: default;
+    opacity: 0.4;
+}
+.voice-sample-button {
+    flex: none;
+    width: 2.6rem;
+}
+.voice-sample-button.loading .fa {
+    animation: spin 1s linear infinite;
+}
+
+/* The tools with one or two fields share a row, two columns wide each */
+.tool-fieldset {
+    grid-column: span 2;
+}
+.tool-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 1rem;
+}
+.tool-row .form-control {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+}
+.tool-row .main-action-button {
+    flex: 1;
+    margin-top: 0;
+}
+/* Fields and buttons on one line get one height. */
+.tool-row .choices,
+.pdf-editor-footer .choices {
+    margin-bottom: 0;
+}
+.tool-row .choices__inner, .tool-row .text-input, .tool-row .main-action-button,
+.pdf-editor-footer .choices__inner, .pdf-editor-footer .text-input, .pdf-editor-footer .main-action-button {
+    box-sizing: border-box;
+    height: 2.75rem;
+    min-height: 0;
+}
+[hidden] {
+    display: none !important;
 }
 
 .checkbox-label {
@@ -782,8 +860,11 @@ input[type="file"] {
 }
 
 .dialog-box.preview-dialog-box {
-    max-width: 680px;
-    width: 92%;
+    display: flex;
+    flex-direction: column;
+    max-width: 900px;
+    max-height: 94vh;
+    width: 94%;
     text-align: left;
 }
 .preview-dialog-header {
@@ -791,27 +872,30 @@ input[type="file"] {
     justify-content: space-between;
     align-items: center;
     gap: 1rem;
-    margin-bottom: 0.35rem;
+    margin-bottom: 0.75rem;
 }
 .preview-dialog-header h2 {
     margin: 0;
 }
-.preview-close-btn {
+.preview-dialog-header .preview-dialog-filename {
+    font-size: 1.05rem;
+    word-break: break-all;
+}
+.dialog-box .preview-close-btn {
     font-size: 1.5rem;
     line-height: 1;
     padding: 0.15rem 0.45rem;
 }
-.preview-dialog-filename {
+.dialog-box .preview-dialog-note {
     margin: 0 0 0.75rem 0;
     font-size: 0.9rem;
-    word-break: break-all;
 }
 .preview-dialog-content {
-    background-color: rgba(0, 0, 0, 0.35);
+    background-color: rgba(255, 255, 255, 0.05);
     border: 1px solid var(--border-color);
     border-radius: 6px;
     padding: 0.85rem 1rem;
-    max-height: 55vh;
+    max-height: 70vh;
     overflow: auto;
     white-space: pre-wrap;
     word-break: break-word;
@@ -821,6 +905,174 @@ input[type="file"] {
     color: var(--text-color);
     margin: 0 0 1rem 0;
 }
+.preview-dialog-editor {
+    display: block;
+    width: 100%;
+    height: 70vh;
+    min-height: 8rem;
+    resize: none;
+}
+.preview-dialog-editor:focus {
+    outline: none;
+    border-color: var(--muted-text);
+}
+.preview-dialog-media {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+    overflow: auto;
+    max-height: 74vh;
+    margin-bottom: 1rem;
+}
+.preview-dialog-media audio {
+    color-scheme: dark;
+    width: 100%;
+}
+.preview-dialog-media video,
+.preview-dialog-media > img {
+    max-width: 100%;
+    max-height: 72vh;
+}
+/* Photos and drawings with transparency are made for a light page more often than for a black one. */
+.preview-dialog-media > img {
+    background: #fff;
+}
+.preview-dialog-media .preview-page {
+    flex: none;
+    max-height: none;
+    min-height: 12rem; /* before it is loaded */
+    object-fit: contain;
+    width: 100%;
+}
+
+/* --- PDF page editor --- */
+.dialog-box.pdf-editor-box {
+    display: flex;
+    flex-direction: column;
+    height: 94vh;
+    max-width: 1200px;
+    width: 96%;
+    text-align: left;
+}
+.pdf-editor-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+}
+.pdf-editor-group {
+    display: flex;
+    gap: 0.25rem;
+}
+.pdf-editor-status {
+    color: var(--muted-text);
+    font-size: 0.85rem;
+    margin-left: auto;
+}
+.pdf-editor-pages {
+    align-content: start;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    display: grid;
+    flex: 1;
+    gap: 0.9rem;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.9rem;
+}
+.pdf-editor-pages:empty::before {
+    color: var(--muted-text);
+    content: "Add PDFs, or drop them here.";
+    grid-column: 1 / -1;
+    padding: 4rem 0;
+    text-align: center;
+}
+.pdf-page {
+    background: rgba(255, 255, 255, 0.05);
+    border: 2px solid transparent;
+    border-radius: 6px;
+    cursor: grab;
+    padding: 0.4rem;
+    position: relative;
+    text-align: center;
+    user-select: none;
+}
+.pdf-page:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+.pdf-page:focus-visible {
+    outline: 2px solid var(--muted-text);
+    outline-offset: 2px;
+}
+.pdf-page[aria-selected="true"] {
+    border-color: var(--primary-color);
+}
+.pdf-page.moving {
+    opacity: 0.35;
+}
+/* Where the dragged pages will go */
+.pdf-page.drop-before::before,
+.pdf-page.drop-after::before {
+    background: var(--primary-color);
+    bottom: 0;
+    content: "";
+    position: absolute;
+    top: 0;
+    width: 3px;
+}
+.pdf-page.drop-before::before { left: -0.65rem; }
+.pdf-page.drop-after::before { right: -0.65rem; }
+.pdf-page-image {
+    align-items: center;
+    aspect-ratio: 1;
+    display: flex;
+    justify-content: center;
+}
+.pdf-page-image img {
+    background: #fff;
+    max-height: 100%;
+    max-width: 100%;
+    min-height: 40%;
+    transition: transform 0.15s ease;
+}
+.pdf-page-label {
+    color: var(--muted-text);
+    display: block;
+    font-size: 0.72rem;
+    margin-top: 0.3rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.pdf-editor-footer {
+    align-items: flex-end;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 1rem;
+}
+.pdf-editor-footer .form-control {
+    flex: 1 1 8rem;
+    margin-bottom: 0;
+    min-width: 0;
+}
+.pdf-editor-footer .pdf-editor-name {
+    flex-grow: 2;
+}
+.pdf-editor-footer .main-action-button {
+    flex: 1 1 8rem;
+    margin-top: 0;
+    width: auto;
+}
+/* The list would open below the window. */
+.pdf-editor-footer .choices__list--dropdown {
+    bottom: 100%;
+    top: auto;
+}
+
 .preview-dialog-actions {
     display: flex;
     align-items: center;
@@ -1048,6 +1300,9 @@ body.dragging .drag-overlay {
 @media (max-width: 992px) {
     .actions-group {
         grid-template-columns: 1fr; /* Stack to 1 column on tablet and smaller */
+    }
+    .tool-fieldset {
+        grid-column: auto;
     }
 }
 
@@ -1347,6 +1602,16 @@ input[type="checkbox"] {
     font-size: 0.7rem;
     z-index: 1000;
     color: var(--muted-text);
+}
+
+@media (max-width: 480px) {
+    .tool-row {
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .tool-row .main-action-button {
+        flex: none;
+    }
 }
 
 /* Narrow screens: preview above download, so neither is cut off at the edge of the table. */

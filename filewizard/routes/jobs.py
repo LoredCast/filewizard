@@ -16,6 +16,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from filewizard.db import (
+    SOURCE_TASK,
     Job,
     JobSchema,
     JobSelection,
@@ -248,7 +249,7 @@ def build_jobs_router(
         if since:
             return (
                 db.query(Job)
-                .filter(Job.user_id == user["sub"], Job.updated_at >= parse_timestamp(since))
+                .filter(Job.user_id == user["sub"], Job.task_type != SOURCE_TASK, Job.updated_at >= parse_timestamp(since))
                 .order_by(Job.updated_at)
                 .limit(MAX_CHANGED_JOBS)
                 .all()
@@ -256,7 +257,7 @@ def build_jobs_router(
         safe_offset = max(0, offset)
         safe_limit = max(1, min(MAX_JOB_HISTORY_LIMIT, limit))
 
-        query = db.query(Job).filter(Job.user_id == user["sub"], Job.parent_job_id.is_(None))
+        query = db.query(Job).filter(Job.user_id == user["sub"], Job.task_type != SOURCE_TASK, Job.parent_job_id.is_(None))
         if status and status.strip():
             query = query.filter(Job.status == status.strip().lower())
         if task_type and task_type.strip():
