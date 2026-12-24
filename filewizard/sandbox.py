@@ -24,7 +24,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 SYSTEM_READ_PATHS = (
     "/bin", "/sbin", "/lib", "/lib64", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/usr/share",
     "/usr/local/bin", "/usr/local/lib", "/usr/local/share/fonts", "/usr/local/share/texmf", "/usr/local/texlive",
-    "/etc/ld.so.cache", "/etc/fonts", "/etc/texmf", "/etc/papersize", "/etc/localtime",
+    "/etc/ld.so.cache", "/etc/fonts", "/etc/texmf", "/etc/papersize", "/etc/paperspecs", "/etc/localtime",
     "/var/lib/texmf", "/var/cache/fontconfig", "/dev/urandom", "/dev/random", "/dev/zero",
 )
 SYSTEM_WRITE_PATHS = ("/dev/null",)
