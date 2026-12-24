@@ -422,7 +422,7 @@ input[type="file"] {
     transform: translateY(-50%) rotate(45deg) scale(0);
     width: 6px;
     height: 12px;
-    border: solid var(--text-color);
+    border: solid var(--bg-color); /* the box is filled with the light primary color */
     border-width: 0 2px 2px 0;
     transition: transform 0.15s ease;
 }
@@ -756,7 +756,7 @@ input[type="file"] {
     border-color: var(--primary-hover);
 }
 
-.preview-dialog-box {
+.dialog-box.preview-dialog-box {
     max-width: 680px;
     width: 92%;
     text-align: left;
@@ -1316,4 +1316,14 @@ input[type="checkbox"] {
     font-size: 0.7rem;
     z-index: 1000;
     color: var(--muted-text);
+}
+
+/* Narrow screens: preview above download, so neither is cut off at the edge of the table. */
+@media (max-width: 768px) {
+    .action-col .cell-value {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.35rem;
+    }
 }

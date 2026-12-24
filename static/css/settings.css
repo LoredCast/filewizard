@@ -249,6 +249,9 @@
 .api-key-create-form .form-input {
     flex: 1;
 }
+.new-api-key-box.hidden {
+    display: none;
+}
 .new-api-key-box {
     border: 1px solid var(--primary-color);
     background-color: rgba(0, 180, 255, 0.08);
