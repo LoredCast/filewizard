@@ -65,7 +65,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>File Wizard</title>
     <link rel="stylesheet" href="{{ url_for('static', path='/vendor/font-awesome/css/font-awesome.min.css') }}?v={{ static_version }}">
     <link rel="stylesheet" href="{{ url_for('static', path='/vendor/choices/choices.min.css') }}?v={{ static_version }}">
@@ -90,7 +90,7 @@
             <div class="header-actions">
                 {% if user and not local_only_mode %}
                     <div id="user-info-container" class="user-info-container" style="z-index: 3;">
-                    <span class="user-info">Logged in as {{ user.name }}</span>
+                    <span class="user-info"><span class="user-info-prefix">Logged in as </span>{{ user.name }}</span>
                     <a href="/logout" title="Logout" class="settings-link">Logout</a>
                     </div>
                 {% endif %}
@@ -206,9 +206,9 @@
                 <section id="job-history">
                     <div class="history-header">
                         <h2>History</h2>
-                        <div class="history-actions">
-                            <button id="delete-selected-btn" class="main-action-button" disabled>Delete Selected</button>
-                            <button id="download-selected-btn" class="main-action-button" disabled>Download Selected as ZIP</button>
+                        <div id="history-actions" class="history-actions" hidden>
+                            <button type="button" id="delete-selected-btn" class="main-action-button">Delete</button>
+                            <button type="button" id="download-selected-btn" class="main-action-button">Download ZIP</button>
                         </div>
                     </div>
                     <div class="history-filters">
@@ -236,7 +236,7 @@
                         <table id="job-table">
                             <thead>
                                 <tr>
-                                    <th class="select-col"><input type="checkbox" id="select-all-jobs"></th>
+                                    <th class="select-col"><label class="select-box"><input type="checkbox" id="select-all-jobs" aria-label="Select all"></label></th>
                                     <th>File</th>
                                     <th>File Size</th>
                                     <th>Task</th>
@@ -379,7 +379,7 @@
                 <button type="button" id="preview-save-btn" class="main-action-button" hidden disabled>Save</button>
                 <button type="button" id="preview-copy-btn" class="main-action-button">Copy</button>
                 <button type="button" id="preview-edit-pages-btn" class="main-action-button" hidden>Edit Pages</button>
-                <a id="preview-download-link" class="download-button" download style="display: none;"><i class="fa">&#xf019;</i> Download</a>
+                <a id="preview-download-link" class="download-button" download hidden><i class="fa">&#xf019;</i> Download</a>
             </div>
         </div>
     </div>
@@ -427,8 +427,14 @@
             </div>
         </div>
     </div>
+    <!-- The ⋮ menu of a history row; on wide screens the row has its own buttons for this. -->
+    <div id="row-menu" class="row-menu" role="menu" aria-label="More actions" hidden>
+        <button type="button" role="menuitem" data-menu-action="preview"><i class="fa" aria-hidden="true">&#xf06e;</i>Preview</button>
+        <button type="button" role="menuitem" data-menu-action="continue"><i class="fa" aria-hidden="true">&#xf061;</i>Use in another task</button>
+        <button type="button" role="menuitem" data-menu-action="details"><i class="fa" aria-hidden="true">&#xf05a;</i>Details</button>
+    </div>
     <div id="format-counter" class="format-counter" style="display: none;">
-        <span id="input-format-count"></span> in | <span id="output-format-count"></span> out
+        <span><span id="input-format-count"></span> in</span><span class="footer-divider" aria-hidden="true"></span><span><span id="output-format-count"></span> out</span>
     </div>
     <!-- Server-side configuration for script.js. A data block (not executed) keeps inline scripts out so the CSP can forbid them. -->
     <script type="application/json" id="app-config">{{ {"conversionTools": conversion_tools, "uploadLimits": upload_limits, "user": user, "local_only_mode": local_only_mode, "previewExtensions": preview_extensions} | tojson }}</script>

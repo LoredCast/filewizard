@@ -30,11 +30,12 @@
 /* Main layout grid for settings */
 .settings-main-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
     gap: 2rem;
 }
 
 .settings-group {
+    min-width: 0; /* a fieldset is otherwise as wide as its content */
     border: 1px solid var(--border-color);
     border-radius: 8px;
     padding: 1.5rem;

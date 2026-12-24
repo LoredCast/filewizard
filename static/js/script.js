@@ -65,7 +65,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const downloadSelectedBtn = document.getElementById('download-selected-btn');
     const deleteSelectedBtn = document.getElementById('delete-selected-btn');
     const selectAllJobsCheckbox = document.getElementById('select-all-jobs');
+    const historyActions = document.getElementById('history-actions');
     const jobListBody = document.getElementById('job-list-body');
+    const rowMenu = document.getElementById('row-menu');
     const historySearchInput = document.getElementById('history-search-input');
     const historyStatusFilter = document.getElementById('history-status-filter');
     const historyTaskFilter = document.getElementById('history-task-filter');
@@ -148,6 +150,11 @@ document.addEventListener('DOMContentLoaded', () => {
         'Successfully created academic PDF.',
     ]);
     const PREVIEW_EXTENSIONS = new Set(window.APP_CONFIG.previewExtensions || []);
+    // Font Awesome characters
+    const STATUS_ICONS = {
+        completed: '\uf058', failed: '\uf06a', cancelled: '\uf05e', pending: '\uf017',
+        queued: '\uf017', processing: '\uf110', uploading: '\uf093',
+    };
     const TASK_LABELS = {
         academic_pandoc: 'Academic PDF', tts: 'Synthesize Speech', unzip: 'Unpack ZIP', pdf: 'PDF Tools', split_text: 'Split Text',
         ocr: 'OCR', conversion: 'Convert', transcription: 'Transcription',
@@ -450,10 +457,14 @@ document.addEventListener('DOMContentLoaded', () => {
         return `<div class="progress-bar-container"><div class="progress-bar${indeterminate ? ' indeterminate' : ''}" style="width: ${indeterminate ? 100 : progress}%"></div></div>`;
     }
 
+    // Narrow screens show only the icon; the text stays there for screen readers.
+    function statusBadgeHtml(status, label = status, title = label) {
+        return `<span class="job-status-badge status-${escapeHtml(status)}" title="${escapeHtml(title)}"><i class="fa status-icon" aria-hidden="true">${STATUS_ICONS[status] || STATUS_ICONS.pending}</i><span class="status-label">${escapeHtml(label)}</span></span>`;
+    }
+
     function statusCellHtml(job) {
-        const status = escapeHtml(job.status);
         const progress = Math.max(0, Math.min(100, Number(job.progress) || 0));
-        let html = `<span class="job-status-badge status-${status}">${status}</span>`;
+        let html = statusBadgeHtml(job.status);
         if (ACTIVE_STATUSES.has(job.status) && job.task_type === 'unzip') {
             html += progressBarHtml(progress);
         } else if (job.status === 'processing') {
@@ -462,66 +473,76 @@ document.addEventListener('DOMContentLoaded', () => {
         return html;
     }
 
+    // The ⋮ button of narrow screens, which stands for the buttons that have no room there.
+    function menuButtonHtml(job) {
+        return `<button type="button" class="menu-button" data-menu-job-id="${escapeHtml(job.id)}" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><i class="fa">&#xf142;</i></button>`;
+    }
+
     function actionCellHtml(job) {
         const jobId = escapeHtml(job.id);
         const continueBtn = canContinue(job)
             ? `<button type="button" class="preview-button continue-button" data-continue-job-id="${jobId}" title="${job.status === 'completed' ? 'Use the result in another task' : 'Add a task for the result'}" aria-label="Continue with the result"><i class="fa">&#xf061;</i></button>`
             : '';
         if (ACTIVE_STATUSES.has(job.status)) {
-            return `${continueBtn}<button class="cancel-button" data-job-id="${jobId}" title="Cancel"><i class="fa">&#xf00d;</i></button>`;
+            return `${continueBtn}<button type="button" class="cancel-button" data-job-id="${jobId}" title="Cancel" aria-label="Cancel"><i class="fa">&#xf00d;</i></button>${continueBtn && menuButtonHtml(job)}`;
         }
         if (job.status === 'completed') {
             const previewBtn = hasUsefulPreview(job) || canPreview(job)
-                ? `<button type="button" class="preview-button" data-preview-job-id="${jobId}" title="Preview output"><i class="fa">&#xf06e;</i></button>`
+                ? `<button type="button" class="preview-button" data-preview-job-id="${jobId}" title="Preview output" aria-label="Preview output"><i class="fa">&#xf06e;</i></button>`
                 : '';
             if (job.task_type === 'unzip') {
-                return `${previewBtn}<a href="${escapeHtml(apiUrl('/download/zip-batch') + '/' + encodeURIComponent(job.id))}" class="download-button" download><i class="fa">&#xf019;</i> Batch</a>`;
+                return `${previewBtn}<a href="${escapeHtml(apiUrl('/download/zip-batch') + '/' + encodeURIComponent(job.id))}" class="download-button" title="Download all results" aria-label="Download all results" download><i class="fa">&#xf019;</i><span class="button-text"> Batch</span></a>${menuButtonHtml(job)}`;
             }
             if (job.processed_filepath) {
-                return `${previewBtn}${continueBtn}<a href="${escapeHtml(apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job)))}" class="download-button" download><i class="fa">&#xf019;</i></a>`;
+                return `${previewBtn}${continueBtn}<a href="${escapeHtml(apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job)))}" class="download-button" title="Download" aria-label="Download" download><i class="fa">&#xf019;</i></a>${menuButtonHtml(job)}`;
             }
             if (previewBtn) return previewBtn;
         } else if (job.status === 'failed') {
-            const errorTitle = job.error_message ? ` title="${escapeHtml(job.error_message)}"` : '';
-            return `<span class="error-text"${errorTitle}>Error</span>`;
-        } else if (job.status === 'cancelled') {
-            return '<span>Cancelled</span>';
+            return errorButtonHtml(job.error_message);
         }
         return '<span>-</span>';
+    }
+
+    // Opens the details row, where the whole message can be read.
+    function errorButtonHtml(message) {
+        return `<button type="button" class="error-button" title="${escapeHtml(message || 'Show details')}" aria-label="Show the error">Error</button>`;
     }
 
     // Every finished job can be selected (for deletion); only jobs with a result file can be downloaded.
     function checkboxHtml(job) {
         if (!FINAL_STATUSES.has(job.status)) return '';
         const downloadable = job.status === 'completed' && job.processed_filepath && job.task_type !== 'unzip';
-        return `<input type="checkbox" class="job-checkbox" value="${escapeHtml(job.id)}"${downloadable ? ' data-downloadable="1"' : ''}>`;
+        return `<label class="select-box"><input type="checkbox" class="job-checkbox" value="${escapeHtml(job.id)}"${downloadable ? ' data-downloadable="1"' : ''} aria-label="Select this job"></label>`;
+    }
+
+    function errorDetailHtml(message) {
+        return `<div class="detail-item detail-wide">
+                    <span class="detail-label">Error:</span>
+                    <span class="detail-value error-text">${escapeHtml(message)}</span>
+               </div>`;
     }
 
     function buildDetailsHtml(job) {
         const processedName = processedBasename(job);
         const downloadHtml = (processedName && job.status === 'completed' && job.task_type !== 'unzip')
-            ? `<div class="detail-item">
+            ? `<div class="detail-item detail-wide">
                     <span class="detail-label">Download:</span>
                     <a class="detail-value details-download-link" href="${escapeHtml(apiUrl('/download') + '/' + encodeURIComponent(processedName))}" download>${escapeHtml(processedName)}</a>
                </div>`
             : '';
         const source = job.source_job_id && renderedJobs.get(job.source_job_id);
         const sourceHtml = source
-            ? `<div class="detail-item">
+            ? `<div class="detail-item detail-wide">
                     <span class="detail-label">Input:</span>
                     <span class="detail-value">Result of ${escapeHtml(plainTaskTypeLabel(source.job))}, ${escapeHtml(source.job.original_filename || '')}</span>
                </div>`
             : '';
-        const errorHtml = job.error_message
-            ? `<div class="detail-item">
-                    <span class="detail-label">Error:</span>
-                    <span class="detail-value error-text details-error" title="${escapeHtml(job.error_message)}">${escapeHtml(job.error_message.length > 50 ? job.error_message.substring(0, 50) + '...' : job.error_message)}</span>
-               </div>`
-            : '';
+        const errorHtml = job.error_message ? errorDetailHtml(job.error_message) : '';
         return `
             <td colspan="7" class="job-details-content">
                 <div class="job-details-grid">
-                    <div class="detail-item">
+                    ${errorHtml}
+                    <div class="detail-item detail-wide">
                         <span class="detail-label">Full Filename:</span>
                         <span class="detail-value details-full-filename">${escapeHtml(job.original_filename || 'No filename')}</span>
                     </div>
@@ -543,7 +564,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                     ${sourceHtml}
                     ${downloadHtml}
-                    ${errorHtml}
                 </div>
             </td>
         `;
@@ -553,10 +573,73 @@ document.addEventListener('DOMContentLoaded', () => {
         return row.querySelector(`td[data-label="${label}"] .cell-value`);
     }
 
-    // Shortened for the table; escape the result, not the input, so entities are never cut in half.
-    function truncatedFilename(job) {
-        const name = job.original_filename || 'No filename';
-        return name.length > 25 ? name.substring(0, 25) + '...' : name;
+    // The name opens the details of a job, or the list of files of a ZIP batch.
+    function fileNameHtml(job) {
+        const name = escapeHtml(job.original_filename || 'No filename');
+        return `<button type="button" class="file-cell-content file-name-button" title="${name}" aria-expanded="false">${name}</button>`;
+    }
+
+    function toggleDetails(row, open) {
+        const detailsRow = document.getElementById(`${row.id}-details`);
+        if (!detailsRow) return;
+        const isOpen = detailsRow.classList.toggle('is-open', open);
+        if (!row.classList.contains('parent-job')) row.querySelector('.file-name-button')?.setAttribute('aria-expanded', String(isOpen));
+    }
+
+    // --- The ⋮ menu of a row ---
+    let rowMenuJobId = null;
+
+    function rowMenuButton() {
+        return rowMenuJobId && jobListBody.querySelector(`.menu-button[data-menu-job-id="${CSS.escape(rowMenuJobId)}"]`);
+    }
+
+    function closeRowMenu({ focusButton = false } = {}) {
+        if (rowMenu.hidden) return;
+        const button = rowMenuButton();
+        rowMenu.hidden = true;
+        rowMenuJobId = null;
+        button?.setAttribute('aria-expanded', 'false');
+        if (focusButton) button?.focus({ preventScroll: true });
+    }
+
+    function openRowMenu(button) {
+        closeRowMenu();
+        const job = renderedJobs.get(button.dataset.menuJobId)?.job;
+        if (!job) return;
+        rowMenuJobId = job.id;
+        rowMenu.querySelector('[data-menu-action="preview"]').hidden = !(hasUsefulPreview(job) || canPreview(job));
+        rowMenu.querySelector('[data-menu-action="continue"]').hidden = !canContinue(job);
+        rowMenu.hidden = false;
+        button.setAttribute('aria-expanded', 'true');
+        // Below the button, or above it where the footer or the edge of the window is in the way.
+        const anchor = button.getBoundingClientRect();
+        const below = anchor.bottom + 4;
+        const fits = below + rowMenu.offsetHeight <= window.innerHeight - 48;
+        rowMenu.style.top = `${fits ? below : Math.max(8, anchor.top - 4 - rowMenu.offsetHeight)}px`;
+        rowMenu.style.left = `${Math.max(8, anchor.right - rowMenu.offsetWidth)}px`;
+        rowMenu.querySelector('button:not([hidden])').focus({ preventScroll: true });
+    }
+
+    function handleRowMenuClick(event) {
+        const action = event.target.closest('button')?.dataset.menuAction;
+        const jobId = rowMenuJobId;
+        if (!action || !jobId) return;
+        closeRowMenu({ focusButton: true });
+        if (action === 'preview') openPreviewModal(jobId);
+        else if (action === 'continue') showContinueDialog(jobId);
+        else toggleDetails(document.getElementById(`job-${jobId}`));
+    }
+
+    function handleRowMenuKey(event) {
+        const items = [...rowMenu.querySelectorAll('button:not([hidden])')];
+        const at = items.indexOf(document.activeElement);
+        const next = { ArrowDown: at + 1, ArrowUp: at - 1 + items.length, Home: 0, End: items.length - 1 }[event.key];
+        if (next !== undefined) {
+            event.preventDefault();
+            items[next % items.length].focus();
+        } else if (event.key === 'Tab') {
+            closeRowMenu({ focusButton: true });
+        }
     }
 
     function createJobRows(job, append = false) {
@@ -568,11 +651,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (job.task_type === 'unzip') row.classList.add('parent-job');
 
-        const escapedFilename = escapeHtml(job.original_filename || 'No filename');
         const expanderHtml = job.task_type === 'unzip' ? '<span class="expander-arrow"></span>' : '';
         row.innerHTML = `
             <td data-label="Select"><span class="cell-value">${checkboxHtml(job)}</span></td>
-            <td data-label="File"><span class="cell-value" title="${escapedFilename}">${expanderHtml}<span class="file-cell-content">${escapeHtml(truncatedFilename(job))}</span><button class="details-button" style="display: none;" title="Show details">i</button></span></td>
+            <td data-label="File"><span class="cell-value">${expanderHtml}${fileNameHtml(job)}</span></td>
             <td data-label="File Size"><span class="cell-value">${escapeHtml(formatJobFileSize(job))}</span></td>
             <td data-label="Task"><span class="cell-value">${escapeHtml(taskTypeLabel(job))}</span></td>
             <td data-label="Submitted"><span class="cell-value">${escapeHtml(formatJobDate(job))}</span></td>
@@ -583,7 +665,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const detailsRow = document.createElement('tr');
         detailsRow.id = `job-${job.id}-details`;
         detailsRow.className = 'job-details-row';
-        detailsRow.style.display = 'none';
         if (job.parent_job_id) detailsRow.dataset.parentId = job.parent_job_id;
         detailsRow.innerHTML = buildDetailsHtml(job);
 
@@ -616,11 +697,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (job.original_filename !== previous.original_filename) {
             // A link is replaced by the title of the recording once it is downloaded.
-            const fileCell = cellValue(row, 'File');
-            if (fileCell) {
-                fileCell.title = job.original_filename || '';
-                fileCell.querySelector('.file-cell-content').textContent = truncatedFilename(job);
-            }
+            const nameButton = row.querySelector('.file-name-button');
+            if (nameButton) nameButton.textContent = nameButton.title = job.original_filename || 'No filename';
         }
         const sizeCell = cellValue(row, 'File Size');
         if (sizeCell) sizeCell.textContent = formatJobFileSize(job);
@@ -711,7 +789,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (job.processed_filepath) {
             previewDownloadLink.href = apiUrl('/download') + '/' + encodeURIComponent(processedBasename(job));
         }
-        previewDownloadLink.style.display = job.processed_filepath || job.task_type === 'unzip' ? 'inline-block' : 'none';
+        previewDownloadLink.hidden = !(job.processed_filepath || job.task_type === 'unzip');
         previewDialog.classList.add('visible');
         const summary = hasUsefulPreview(job) ? job.result_preview : '';
         if (!canPreview(job)) {
@@ -846,12 +924,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const taskLabel = escapeHtml(TASK_LABELS[taskType] || taskType);
         row.innerHTML = `
             <td data-label="Select"><span class="cell-value">-</span></td>
-            <td data-label="File"><span class="cell-value" title="${escapedFilename}">${escapedFilename}</span></td>
+            <td data-label="File"><span class="cell-value"><span class="file-cell-content" title="${escapedFilename}">${escapedFilename}</span></span></td>
             <td data-label="File Size"><span class="cell-value">${escapeHtml(formatBytes(file.size))}</span></td>
             <td data-label="Task"><span class="cell-value">${taskLabel}</span></td>
             <td data-label="Submitted"><span class="cell-value">${escapeHtml(new Date().toLocaleString(USER_LOCALE, DATETIME_FORMAT_OPTIONS))}</span></td>
-            <td data-label="Status"><span class="cell-value status-cell-value"><span class="job-status-badge status-${status}">${status}</span></span></td>
-            <td data-label="Action" class="action-col"><span class="cell-value"><button class="cancel-button" data-upload-id="${row.id}" title="Cancel upload"><i class="fa">&#xf00d;</i></button></span></td>
+            <td data-label="Status"><span class="cell-value status-cell-value">${statusBadgeHtml(status)}</span></td>
+            <td data-label="Action" class="action-col"><span class="cell-value"><button type="button" class="cancel-button" data-upload-id="${row.id}" title="Cancel upload" aria-label="Cancel upload"><i class="fa">&#xf00d;</i></button></span></td>
         `;
         document.getElementById('jobs-empty-row')?.remove();
         jobListBody.prepend(row);
@@ -860,11 +938,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function showUploadFailure(row, label, message) {
         const statusCell = row.querySelector('.status-cell-value');
-        if (statusCell) statusCell.innerHTML = `<span class="job-status-badge status-failed" title="${escapeHtml(message)}">${escapeHtml(label)}</span>`;
+        if (statusCell) statusCell.innerHTML = statusBadgeHtml('failed', label, message);
         const actionCell = cellValue(row, 'Action');
         if (actionCell) {
-            actionCell.innerHTML = `<span class="error-text" title="${escapeHtml(message)}">Error</span> <button class="cancel-button" data-dismiss-upload="${row.id}" title="Remove from list"><i class="fa">&#xf00d;</i></button>`;
+            actionCell.innerHTML = `${errorButtonHtml(message)}<button type="button" class="cancel-button" data-dismiss-upload="${row.id}" title="Remove from list" aria-label="Remove from list"><i class="fa">&#xf00d;</i></button>`;
         }
+        const detailsRow = document.createElement('tr');
+        detailsRow.id = `${row.id}-details`;
+        detailsRow.className = 'job-details-row upload-row';
+        detailsRow.innerHTML = `<td colspan="7" class="job-details-content"><div class="job-details-grid">${errorDetailHtml(message)}</div></td>`;
+        row.after(detailsRow);
     }
 
     // Uploads one chunk; network errors, 5xx and 429 are retried with backoff, other errors are final.
@@ -936,7 +1019,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const uploadId = row.id;
         let totalChunks;
         const statusCell = row.querySelector('.status-cell-value');
-        statusCell.innerHTML = `<span class="job-status-badge status-uploading">uploading</span>${progressBarHtml(0)}`;
+        statusCell.innerHTML = `${statusBadgeHtml('uploading')}${progressBarHtml(0)}`;
         const progressBar = statusCell.querySelector('.progress-bar');
 
         try {
@@ -1565,12 +1648,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    let zipPreparing = false;
+
+    // The buttons for selected jobs are only there while something is selected.
     function handleSelectionChange() {
         const checkboxes = jobListBody.querySelectorAll('.job-checkbox');
         const selectedCheckboxes = jobListBody.querySelectorAll('.job-checkbox:checked');
-        downloadSelectedBtn.disabled = jobListBody.querySelectorAll('.job-checkbox[data-downloadable]:checked').length === 0;
-        deleteSelectedBtn.disabled = selectedCheckboxes.length === 0;
+        const downloadable = jobListBody.querySelectorAll('.job-checkbox[data-downloadable]:checked').length;
+        historyActions.hidden = selectedCheckboxes.length === 0;
+        historyActions.parentElement.classList.toggle('has-selection', selectedCheckboxes.length > 0);
+        deleteSelectedBtn.disabled = false;
+        deleteSelectedBtn.textContent = `Delete (${selectedCheckboxes.length})`;
+        downloadSelectedBtn.hidden = downloadable === 0;
+        downloadSelectedBtn.disabled = zipPreparing;
+        downloadSelectedBtn.textContent = zipPreparing ? 'Preparing ZIP…' : `Download ZIP (${downloadable})`;
         selectAllJobsCheckbox.checked = checkboxes.length > 0 && selectedCheckboxes.length === checkboxes.length;
+        selectAllJobsCheckbox.indeterminate = selectedCheckboxes.length > 0 && !selectAllJobsCheckbox.checked;
     }
 
     async function handleBatchDelete() {
@@ -1634,10 +1727,10 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.appendChild(form);
         form.submit();
         form.remove();
-        downloadSelectedBtn.disabled = true;
-        downloadSelectedBtn.textContent = 'Preparing ZIP...';
+        zipPreparing = true;
+        handleSelectionChange();
         setTimeout(() => {
-            downloadSelectedBtn.textContent = 'Download Selected as ZIP';
+            zipPreparing = false;
             handleSelectionChange();
         }, 2000);
     }
@@ -1707,12 +1800,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (row.dataset.parentId !== parentId) return;
             if (row.classList.contains('sub-job')) {
                 row.classList.toggle('is-visible', visible);
-                const button = row.querySelector('.details-button');
-                if (button && !visible) button.textContent = 'i';
-            } else if (!visible) {
-                row.style.display = 'none'; // a sub-job's open details row closes with it
+                if (!visible) toggleDetails(row, false); // a sub-job's open details row closes with it
             }
         });
+        parentRow.querySelector('.file-name-button')?.setAttribute('aria-expanded', String(visible));
     }
 
     function initializeApp() {
@@ -1776,25 +1867,35 @@ document.addEventListener('DOMContentLoaded', () => {
                 e.preventDefault();
                 if (button.dataset.jobId) handleCancelJob(button.dataset.jobId);
                 else if (button.dataset.uploadId) cancelUpload(button.dataset.uploadId);
-                else if (button.dataset.dismissUpload) document.getElementById(button.dataset.dismissUpload)?.remove();
-                return;
-            }
-
-            // Details button (shown on small screens)
-            if (button && button.classList.contains('details-button')) {
-                const row = button.closest('tr');
-                const detailsRow = document.getElementById(`${row.id}-details`);
-                if (detailsRow) {
-                    const isCurrentlyVisible = detailsRow.style.display !== 'none';
-                    detailsRow.style.display = isCurrentlyVisible ? 'none' : 'table-row';
-                    button.textContent = isCurrentlyVisible ? 'i' : '×';
+                else if (button.dataset.dismissUpload) {
+                    document.getElementById(`${button.dataset.dismissUpload}-details`)?.remove();
+                    document.getElementById(button.dataset.dismissUpload)?.remove();
                 }
                 return;
             }
 
-            const parentRow = e.target.closest('tr.parent-job');
-            if (parentRow && !e.target.closest('a, input')) toggleSubJobs(parentRow);
+            if (button && button.classList.contains('menu-button')) {
+                if (rowMenuJobId === button.dataset.menuJobId) closeRowMenu();
+                else openRowMenu(button);
+                return;
+            }
+
+            const row = e.target.closest('tr');
+            if (button && (button.classList.contains('error-button') || !row.classList.contains('parent-job'))) {
+                toggleDetails(row);
+                return;
+            }
+
+            if (row && row.classList.contains('parent-job') && !e.target.closest('a, label')) toggleSubJobs(row);
         });
+
+        rowMenu.addEventListener('click', handleRowMenuClick);
+        rowMenu.addEventListener('keydown', handleRowMenuKey);
+        document.addEventListener('pointerdown', e => {
+            if (!e.target.closest('.row-menu, .menu-button')) closeRowMenu();
+        });
+        window.addEventListener('scroll', () => closeRowMenu(), { capture: true, passive: true });
+        window.addEventListener('resize', () => closeRowMenu());
 
         // Dialog listeners
         dialogConvertBtn.addEventListener('click', () => showDialogView('convert'));
@@ -1880,7 +1981,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         document.addEventListener('keydown', e => {
             if (e.key === 'Escape') {
-                if (previewDialog && previewDialog.classList.contains('visible')) closePreviewModal();
+                if (!rowMenu.hidden) closeRowMenu({ focusButton: true });
+                else if (previewDialog && previewDialog.classList.contains('visible')) closePreviewModal();
                 else if (pdfEditor && pdfEditor.isOpen()) pdfEditor.close();
                 else if (actionDialog.classList.contains('visible')) closeActionDialog();
             }

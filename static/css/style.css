@@ -42,6 +42,7 @@ body {
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: rgba(255, 255, 255, 0.12);
 }
 
 /* --- START: Login View Styles --- */
@@ -217,6 +218,10 @@ header p {
     font-size: 0.7rem;
 }
 
+.user-info-container .settings-link {
+    border-left: 1px solid rgba(255, 255, 255, 0.25);
+    padding-left: 0.75em;
+}
 .user-info {
     color: var(--muted-text);
 }
@@ -469,6 +474,16 @@ input[type="file"] {
     flex: 1;
     margin-top: 0;
 }
+/* Next to a field of the same size and colour, the button has to look like one. */
+.tool-row .main-action-button {
+    background-color: var(--text-color);
+    border-color: var(--text-color);
+    color: var(--bg-color);
+}
+.tool-row .main-action-button:hover {
+    background-color: var(--primary-color);
+    border-color: var(--primary-color);
+}
 /* Fields and buttons on one line get one height. */
 .tool-row .choices,
 .pdf-editor-footer .choices {
@@ -584,8 +599,8 @@ input[type="file"] {
 }
 
 .main-action-button:disabled {
-    background-color: var(--muted-text);
-    border-color: var(--muted-text);
+    background-color: transparent;
+    border-color: var(--border-color);
     cursor: not-allowed;
     opacity: 0.5;
 }
@@ -615,6 +630,22 @@ input[type="file"] {
     margin-bottom: 1rem;
     border-top: 1px solid var(--divider-color);
     padding-top: 2rem;
+}
+/* As high as its buttons, so the table stays where it is when they appear. */
+.history-header h2 {
+    line-height: 2.25rem;
+}
+.history-header .main-action-button {
+    font-size: 0.85rem;
+    height: 2.25rem;
+    padding: 0 0.8rem;
+}
+/* The buttons stay in reach while rows further down are selected. */
+.history-header.has-selection {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg-color);
 }
 
 .table-wrapper {
@@ -647,6 +678,14 @@ input[type="file"] {
 }
 .history-filter-select {
     flex: 0 1 170px;
+    padding-right: 2rem;
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%239aa4ad' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M2 5l6 6 6-6'/%3e%3c/svg%3e");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 0.8em;
+    cursor: pointer;
 }
 .history-filter-select option {
     background-color: var(--surface);
@@ -716,9 +755,73 @@ input[type="file"] {
 }
 
 .file-cell-content {
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+.file-name-button {
+    background: none;
+    border: none;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 0;
+    text-align: left;
+}
+.file-name-button:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--muted-text);
+    text-underline-offset: 0.2em;
+}
+
+/* Checkboxes of the history: an empty square, so a row doesn't look selected before it is. */
+.select-box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.select-box input {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    background-color: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 4px;
+    cursor: pointer;
+}
+.select-box input:hover {
+    border-color: var(--muted-text);
+}
+.select-box input:checked, .select-box input:indeterminate {
+    background-color: var(--primary-color);
+    border-color: var(--primary-color);
+}
+.select-box input:checked::after, .select-box input:indeterminate::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    border: solid var(--bg-color);
+}
+.select-box input:checked::after {
+    width: 30%;
+    height: 60%;
+    border-width: 0 2px 2px 0;
+    transform: translate(-50%, -60%) rotate(45deg);
+}
+.select-box input:indeterminate::after {
+    width: 50%;
+    border-width: 2px 0 0;
+    transform: translate(-50%, -50%);
+}
+#job-table td[data-label="Select"] .cell-value {
+    overflow: visible;
 }
 
 
@@ -741,6 +844,9 @@ input[type="file"] {
 }
 
 /* Status Badge */
+.status-icon {
+    display: none; /* only on narrow screens, instead of the text */
+}
 .job-status-badge {
     padding: 0.15rem 0.5rem;
     border-radius: 12px;
@@ -752,7 +858,7 @@ input[type="file"] {
 }
 .status-pending, .status-processing, .status-queued, .status-uploading {
     background-color: rgba(0,180,255,0.15);
-    color: var(--primary-hover);
+    color: #6fcbf5;
 }
 .status-completed {
     background-color: rgba(38,194,129,0.15);
@@ -768,7 +874,20 @@ input[type="file"] {
 }
 .error-text {
     color: var(--error-color);
-    cursor: help;
+}
+.error-button {
+    background: transparent;
+    border: 1px solid rgba(255, 107, 107, 0.45);
+    border-radius: 5px;
+    color: var(--error-color);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 0.25rem 0.6rem;
+}
+.error-button:hover {
+    background-color: rgba(255, 107, 107, 0.15);
 }
 
 /* Progress Bar */
@@ -825,6 +944,7 @@ input[type="file"] {
 
 #download-selected-btn,
 #delete-selected-btn {
+    display: inline-block;
     width: auto;
     white-space: nowrap;
     margin-top: 0;
@@ -857,6 +977,54 @@ input[type="file"] {
 .preview-button:hover {
     background-color: var(--primary-hover);
     border-color: var(--primary-hover);
+}
+
+/* The ⋮ button and its menu; only narrow screens show the button. */
+.menu-button {
+    display: none;
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    color: var(--muted-text);
+    cursor: pointer;
+    font-size: 1.1rem;
+}
+.menu-button[aria-expanded="true"] {
+    background-color: rgba(255, 255, 255, 0.1);
+    color: var(--text-color);
+}
+.row-menu {
+    position: fixed;
+    z-index: 1001;
+    min-width: 11.5rem;
+    padding: 0.3rem;
+    background-color: #111417;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+}
+.row-menu button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0 0.7rem;
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    color: var(--text-color);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.95rem;
+}
+.row-menu button:hover, .row-menu button:focus-visible {
+    background-color: rgba(255, 255, 255, 0.1);
+    outline: none;
+}
+.row-menu .fa {
+    width: 1.7rem;
+    color: var(--muted-text);
+    text-align: left;
 }
 
 .dialog-box.preview-dialog-box {
@@ -1261,36 +1429,6 @@ body.dragging .drag-overlay {
     margin: 0 auto;
 }
 
-
-.details-button {
-        display: inline-block !important;
-        margin-left: 0.1rem;
-        padding: 0.25rem 0.25rem; /* Small padding for square shape */
-        font-size: 0.5rem; /* Smaller font */
-        width: 2em; /* Square shape */
-        height: 2em;
-        font-family: serif;
-        font-weight: 600;
-        text-align: center;
-        line-height: 1.1em; /* Center the text vertically */
-        border-radius: 2em; /* Circular shape */
-        background-color: var(--primary-hover);
-        border: 1px solid var(--border-color);
-        color: var(--muted-text);
-        cursor: pointer;
-        transition: all 0.2s ease;
-    }
-    
-    .details-button:hover {
-        background-color: var(--primary-color);
-        color: var(--bg-color);
-    }
-    
-    /* Show all details by default on mobile - hide the details row that was for desktop only */
-    .job-details-row {
-        display: none;
-    }
-
 @keyframes spin {
     0% { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
@@ -1303,188 +1441,6 @@ body.dragging .drag-overlay {
     }
     .tool-fieldset {
         grid-column: auto;
-    }
-}
-
-/* Mobile-specific styles for compact view */
-@media (max-width: 768px) {
-    .table-wrapper {
-        overflow-x: auto;
-        border: 1px solid var(--border-color);
-        border-radius: 8px;
-        background-color: var(--surface);
-        margin-bottom: 0em;
-    }
-    
-    /* Mobile table styling - hide some columns to keep it compact */
-    #job-table {
-        min-width: 400px; /* Reduced minimum width */
-        font-size: 0.7rem; /* Smaller font size */
-        padding: 9px;
-        margin-bottom: 0em;
-    }
-    
-    #job-table th,
-    #job-table td {
-        padding: 0.5rem 0.2rem; /* Much smaller padding */
-        font-size: 0.7rem;
-    }
-    
-    #job-table th {
-        white-space: nowrap;
-        padding: 0.3rem 0.1rem; /* Even smaller padding for headers */
-        font-size: 0.65rem;
-
-    }
-    
-    .cell-value {
-        max-width: 60px; /* Smaller max width */
-        font-size: 0.7rem;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-    
-    .file-cell-content {
-        max-width: 60px; /* Smaller max width */
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-    
-    /* Adjust action column for mobile */
-    .action-col {
-        width: 60px; /* Smaller width */
-    }
-    
-    /* Show details button on mobile */
-    .details-button {
-        display: inline-block !important;
-        margin-left: 0.1rem;
-        padding: 0.25rem 0.25rem; /* Small padding for square shape */
-        font-size: 0.5rem; /* Smaller font */
-        width: 2em; /* Square shape */
-        height: 2em;
-        font-family: serif;
-        font-weight: 600;
-        text-align: center;
-        line-height: 1.1em; /* Center the text vertically */
-        border-radius: 2em; /* Circular shape */
-        background-color: var(--primary-hover);
-        border: 1px solid var(--border-color);
-        color: var(--muted-text);
-        cursor: pointer;
-        transition: all 0.2s ease;
-    }
-    
-    .details-button:hover {
-        background-color: var(--primary-color);
-        color: var(--bg-color);
-    }
-    
-    /* Show all details by default on mobile - hide the details row that was for desktop only */
-    .job-details-row {
-        display: none;
-    }
-    
-    /* Adjust table cell behavior on mobile */
-    #job-table td {
-        white-space: nowrap;
-    }
-    
-    /* Hide specific columns to keep table compact on mobile */
-    #job-table th:nth-child(3), /* File Size */
-    #job-table th:nth-child(5), /* Submitted */
-    #job-table td:nth-child(3), /* File Size */
-    #job-table td:nth-child(5) { /* Submitted */
-        display: none;
-    }
-    
-    /* Reduce margins on the container */
-    .container {
-        padding: 0.7rem; /* Smaller padding */
-    }
-    
-    /* Reduce header margins */
-    .history-header {
-        margin-bottom: 0.5rem;
-        padding-top: 1rem;
-    }
-    
-    /* Adjust the table wrapper */
-    .table-wrapper {
-        margin-bottom: 1rem; /* Much smaller margin */
-    }
-}
-
-/* Additional mobile optimizations for very small screens */
-@media (max-width: 480px) {
-    #job-table {
-        font-size: 0.65rem; /* Even smaller font */
-        min-width: 350px; /* Even smaller min width */
-    }
-    
-    #job-table th,
-    #job-table td {
-        padding: 0.2rem 0.15rem; /* Even smaller padding */
-        font-size: 0.65rem;
-    }
-    
-    #job-table th {
-        padding: 0.15rem 0.1rem;
-        font-size: 0.6rem;
-    }
-    
-    .cell-value {
-        max-width: 60px; /* Even smaller max width */
-        font-size: 0.65rem;
-    }
-    
-    .file-cell-content {
-        max-width: 45px; /* Even smaller max width */
-    }
-    
-    .action-col {
-        width: 30px; /* Even smaller width */
-    }
-    
-    .details-button {
-        font-size: 0.55rem;
-        padding: 0.03rem 0.1rem;
-        margin-left: 0.05rem;
-    }
-    
-    /* Further reduce container padding */
-    .container {
-        padding: 0.2rem;
-    }
-}
-
-/* Additional mobile optimizations for very small screens */
-@media (max-width: 480px) {
-    #job-table {
-        font-size: 0.75rem;
-    }
-    
-    #job-table th,
-    #job-table td {
-        font-size: 0.75rem;
-    }
-    
-    .cell-value {
-        max-width: 80px;
-    }
-    
-    .file-cell-content {
-        max-width: 60px;
-    }
-    
-    .action-col {
-        width: 40px;
-    }
-    
-    .details-button {
-        font-size: 0.65rem;
-        padding: 0.05rem 0.25rem;
-        border-radius: 100%;
     }
 }
 
@@ -1525,28 +1481,13 @@ tr.sub-job td[data-label="File"] .cell-value {
     padding-left: 1.7em;
 }
 
-/* Details button for mobile view - hide on desktop */
-.details-button {
-    display: none; /* Hidden by default on desktop */
-    margin-left: 0.25rem;
-    padding: 0.1rem 0.3rem;
-    font-size: 0.7rem;
-    background-color: transparent;
-    border: 1px solid var(--border-color);
-    color: var(--muted-text);
-    border-radius: 10px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.details-button:hover {
-    background-color: var(--primary-hover);
-    color: var(--primary-color);
-}
-
 /* Job details row */
 .job-details-row {
+    display: none;
     background-color: var(--surface);
+}
+.job-details-row.is-open {
+    display: table-row;
 }
 
 .job-details-content {
@@ -1579,15 +1520,12 @@ tr.sub-job td[data-label="File"] .cell-value {
     word-break: break-word;
     text-wrap: wrap;
 }
-
-
-input[type="checkbox"] {
-  accent-color: #002b3b; /* Changes checkmark and box color */
-  width: 10px;
-  height: 10px;
+.detail-value.error-text {
+    max-height: 12em;
+    overflow: auto;
+    white-space: pre-wrap;
 }
 
-/* Mobile-specific styles for compact view */
 
 .format-counter {
     position: fixed;
@@ -1603,6 +1541,11 @@ input[type="checkbox"] {
     z-index: 1000;
     color: var(--muted-text);
 }
+.footer-divider {
+    width: 1px;
+    height: 0.9em;
+    background-color: rgba(255, 255, 255, 0.25);
+}
 
 @media (max-width: 480px) {
     .tool-row {
@@ -1614,12 +1557,306 @@ input[type="checkbox"] {
     }
 }
 
-/* Narrow screens: preview above download, so neither is cut off at the edge of the table. */
+/* Tablets: size and date are in the details, so the buttons fit on the screen. */
+@media (min-width: 769px) and (max-width: 992px) {
+    #job-table th:nth-child(3), #job-table th:nth-child(5),
+    #job-table td[data-label="File Size"], #job-table td[data-label="Submitted"] {
+        display: none;
+    }
+    #job-table td[data-label="File"] .cell-value {
+        max-width: 17em;
+    }
+}
+
+/* --- Phones and small tablets --- */
 @media (max-width: 768px) {
-    .action-col .cell-value {
-        display: inline-flex;
-        flex-direction: column;
+    .container {
+        max-width: none;
+        margin-top: 0;
+        margin-bottom: calc(5rem + env(safe-area-inset-bottom));
+        padding: 0.75rem;
+        padding-left: max(0.75rem, env(safe-area-inset-left));
+        padding-right: max(0.75rem, env(safe-area-inset-right));
+    }
+    header h1 {
+        font-size: 2.5rem;
+    }
+    .header-actions {
+        top: 1.25rem;
+        right: max(1rem, env(safe-area-inset-right));
+    }
+    .upload-form fieldset {
+        padding: 0.9rem 1rem 1rem;
+    }
+    .file-input-wrapper {
+        margin-top: 0.25rem;
+    }
+    .actions-group {
+        gap: 1rem;
+        margin-top: 1rem;
+    }
+    /* Smaller text in a field makes iOS zoom into the page. */
+    .text-input, .history-filter-input, .history-filter-select, .choices__input {
+        font-size: 1rem;
+    }
+
+    /* Dialogs keep a little distance from the edges. */
+    .dialog-overlay {
+        padding: max(0.75rem, env(safe-area-inset-top)) 0.75rem max(0.75rem, env(safe-area-inset-bottom));
+    }
+    .dialog-box {
+        max-height: 100%;
+        overflow-y: auto;
+        padding: 1.1rem;
+    }
+    .dialog-box.preview-dialog-box {
+        width: 100%;
+    }
+    .preview-dialog-actions {
+        gap: 0.5rem;
+    }
+    .preview-dialog-actions .main-action-button, .preview-dialog-actions .download-button {
+        display: flex;
         align-items: center;
-        gap: 0.35rem;
+        justify-content: center;
+        flex: 1;
+        min-width: 0;
+        height: 2.75rem;
+        padding: 0 0.5rem;
+        font-size: 0.9rem;
+        white-space: nowrap;
+    }
+    .preview-dialog-actions .fa {
+        margin-right: 0.35em;
+    }
+
+    /* History: search over the whole width, the two filters share the line below. */
+    .history-header {
+        margin-bottom: 0.25rem;
+        padding: 0.75rem 0 0.5rem;
+    }
+    .history-actions {
+        flex-wrap: nowrap;
+    }
+    .history-filters {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .history-filter-input {
+        grid-column: 1 / -1;
+    }
+    .history-filter-input, .history-filter-select {
+        width: 100%;
+        min-width: 0;
+        height: 2.75rem;
+    }
+    .history-pagination {
+        margin-bottom: 1rem;
+    }
+
+    /* The rows are grids with five of the seven columns; size and date are in the details. */
+    #job-table, #job-table thead, #job-table tbody {
+        display: block;
+        margin: 0;
+    }
+    #job-table tr {
+        display: grid;
+        grid-template-columns: 2.25rem minmax(0, 1.5fr) minmax(5.4rem, 1fr) 2.75rem 4.75rem;
+        align-items: center;
+        border-bottom: 1px solid var(--divider-color);
+    }
+    #job-table tbody tr:last-child {
+        border-bottom: none;
+    }
+    #job-table tr.sub-job:not(.is-visible), #job-table .job-details-row:not(.is-open) {
+        display: none;
+    }
+    #job-table th, #job-table td {
+        padding: 0.35rem 0.4rem 0.35rem 0;
+        border: none;
+        font-size: 0.8rem;
+        line-height: 1.3;
+        width: auto;
+    }
+    #job-table th {
+        font-size: 0.65rem;
+        letter-spacing: 0;
+    }
+    #job-table th:nth-child(3), #job-table th:nth-child(5),
+    #job-table td[data-label="File Size"], #job-table td[data-label="Submitted"] {
+        display: none;
+    }
+    #job-table td[colspan] {
+        grid-column: 1 / -1;
+        padding: 0.75rem;
+    }
+    #job-table .select-col, #job-table td[data-label="Select"] {
+        padding: 0;
+    }
+    .cell-value {
+        max-width: none;
+    }
+    td[data-label="Select"] .cell-value {
+        justify-content: center;
+    }
+    /* The whole height of the row selects it. */
+    .select-box {
+        width: 2.25rem;
+        height: 2.75rem;
+    }
+    #job-table th .select-box {
+        height: 2.25rem;
+    }
+    .select-box input {
+        width: 18px;
+        height: 18px;
+    }
+
+    /* File and task may take two lines each. */
+    .file-cell-content, td[data-label="Task"] .cell-value {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        white-space: normal;
+    }
+    .file-cell-content {
+        overflow-wrap: anywhere;
+    }
+    .file-name-button {
+        text-decoration: underline dotted rgba(255, 255, 255, 0.25);
+        text-underline-offset: 0.2em;
+    }
+    .expander-arrow {
+        margin-right: 0.4em;
+    }
+    tr.sub-job td[data-label="File"] .cell-value {
+        padding-left: 0.6rem;
+    }
+
+    /* Status as an icon */
+    .job-status-badge {
+        padding: 0;
+        background: none;
+        line-height: 1;
+    }
+    .status-icon {
+        display: block;
+        width: 1.25rem;
+        font-size: 1.15rem;
+        text-align: center;
+    }
+    .status-processing .status-icon {
+        animation: spin 1.5s linear infinite;
+    }
+    .status-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+    #job-table td[data-label="Status"], #job-table th:nth-child(6) {
+        position: relative;
+    }
+    #job-table td[data-label="Status"] .cell-value {
+        align-items: center;
+    }
+    #job-table th:nth-child(6) {
+        text-align: center;
+    }
+    .progress-bar-container {
+        height: 4px;
+        margin-top: 2px;
+    }
+
+    /* One button and the menu with the others */
+    #job-table .action-col {
+        padding-right: 0;
+        text-align: left;
+        width: auto;
+    }
+    #job-table td.action-col .cell-value {
+        justify-content: flex-start;
+        gap: 0.1rem;
+    }
+    .action-col .preview-button, .action-col .button-text {
+        display: none;
+    }
+    .action-col .download-button, .action-col .cancel-button, .menu-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: 2.25rem;
+        height: 2.25rem;
+        padding: 0;
+        font-size: 1rem;
+    }
+    .action-col .cancel-button {
+        background-color: transparent;
+        border: 1px solid rgba(255, 107, 107, 0.45);
+        color: var(--error-color);
+    }
+    .error-button {
+        min-height: 2.25rem;
+        padding: 0 0.6rem;
+    }
+    .upload-row .error-button {
+        font-size: 0.7rem;
+        padding: 0 0.2rem;
+    }
+    .job-details-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        padding: 0.75rem;
+    }
+    .detail-wide {
+        grid-column: 1 / -1;
+    }
+    .details-download-link {
+        color: var(--text-color);
+    }
+
+    /* Bottom line: state, user and formats, above the gesture bar of the phone */
+    .header-actions div {
+        padding: 3rem 1rem calc(0.9rem + env(safe-area-inset-bottom));
+    }
+    .header-actions .connection-status {
+        font-size: 0.7rem;
+    }
+    .header-actions .user-info-container {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.6rem;
+        left: 6.25rem;
+        right: 6.75rem;
+        width: auto;
+        padding-left: 0;
+        padding-right: 0;
+    }
+    .user-info {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .user-info-prefix {
+        display: none;
+    }
+    .user-info-container .settings-link {
+        margin: 0;
+        color: var(--text-color);
+        line-height: 1;
+    }
+    /* The message about a lost connection needs the room. */
+    .header-actions:has(.status-dot.error) .user-info-container {
+        display: none;
+    }
+    .format-counter {
+        right: 1rem;
+        bottom: calc(0.9rem + env(safe-area-inset-bottom));
+        padding: 0;
+        line-height: 1.5;
     }
 }

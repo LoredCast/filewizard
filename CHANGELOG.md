@@ -26,6 +26,12 @@ This version includes a security fix; upgrading is recommended for everyone, and
 - **Voice samples:** the ▶ button next to the voice plays a short sentence. A voice that is used for the first time is downloaded.
 - API: `POST /api/v1/jobs/{id}/next`, `POST /api/v1/pdf/edit`, `GET /api/v1/tts-voices/sample`, `GET /preview/{id}`, and the tasks `pdf` and `split_text` for chunked uploads. The job database gets two new columns when the new version starts; older versions ignore them.
 
+### Web interface
+
+- **Phones:** the history fits on the screen: file names and tasks take up to two lines, the status is an icon, and next to the download button a ⋮ menu has the preview, the next task and the details. The rows are half as high. Dialogs, the settings page and the line at the bottom fit small screens, too.
+- Tapping a file name shows the details of a task; "Error" shows the whole error message.
+- The buttons to delete and download selected tasks appear once something is selected, and stay in view while scrolling.
+
 ### Text-to-speech
 
 - **Audiobooks:** besides WAV, speech can be saved as MP3 or as an M4B audiobook, with chapter marks, title, author and cover.

@@ -141,7 +141,7 @@ def test_login_falls_back_to_id_token_when_userinfo_endpoint_omitted(load_app, p
         code, state = provider.issue_code_from_authorize_url(login_resp.headers["location"])
         auth_resp = client.get(f"/auth?code={code}&state={state}", follow_redirects=False)
         assert auth_resp.status_code == 307
-        assert "Logged in as Test Admin" in client.get("/").text
+        assert "Logged in as </span>Test Admin</span>" in client.get("/").text
 
 
 def test_toggle_pkce_off_via_settings_and_hot_reload_back_on(load_app, patch_oidc_transport):
