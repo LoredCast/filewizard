@@ -32,6 +32,7 @@ import zipfile
 import sys
 import re
 import importlib
+import importlib.util
 import collections.abc
 import copy
 import time
@@ -74,6 +75,15 @@ from piper import PiperVoice
 import wave
 import io
 import mimetypes
+from filewizard.audiobook import (
+    AUDIO_FORMATS,
+    MAX_WAV_BYTES,
+    SpeechRecorder,
+    ffmetadata,
+    ffmpeg_command,
+    read_wav,
+    write_wav,
+)
 from filewizard.auth import (
     _clean_oidc_url,
     compact_session_user,
@@ -99,6 +109,7 @@ from filewizard.db import (
     JobSchema,
     JobSelection,
     JobStatusRequest,
+    TranscribeUrlPayload,
     create_engine_and_session,
     create_job,
     get_active_api_key_by_hash,
@@ -107,6 +118,14 @@ from filewizard.db import (
     mark_job_as_completed,
     touch_api_key_last_used,
     update_job_status,
+)
+from filewizard.media_fetch import (
+    GuardedProxy,
+    build_download_command,
+    download_environment,
+    explain_failure,
+    find_download,
+    validate_media_url,
 )
 from filewizard.sandbox import is_pandoc, pandoc_binary, sandbox_pandoc
 from filewizard.security import (
@@ -150,6 +169,24 @@ from filewizard.settings import (
     preprocess_settings_for_saving as _preprocess_settings_for_saving,
     validate_settings_payload as _validate_settings_payload_for,
 )
+from filewizard.tts_engines import (
+    list_phonon_voices,
+    list_qwen3_voices,
+    phonon_available,
+    phonon_synthesizer,
+    qwen3_available,
+    qwen3_synthesizer,
+)
+from filewizard.tts_text import (
+    DEFAULT_SKIP_CHARACTERS,
+    MAX_SKIP_CHARACTERS,
+    TTS_EXTENSIONS,
+    clean_for_speech,
+    load_book,
+    parse_skip_chapters,
+    select_chapters,
+    split_for_speech,
+)
 
 from filewizard.webhooks import (
     WEBHOOK_ATTEMPTS,
@@ -182,31 +219,23 @@ os.environ.setdefault("shell_escape", "f")
 
 # --- Optional Dependency Handling for Piper TTS ---
 try:
-    from piper.synthesis import SynthesisConfig
-    # download helpers: some piper versions export download_voice, others expose ensure_voice_exists/find_voice
-    try:
-        # prefer the more explicit helpers if present
-        from piper.download import get_voices, ensure_voice_exists, find_voice, VoiceNotFoundError
-    except Exception:
-        # fall back to older API if available
-        try:
-            from piper.download import get_voices, download_voice, VoiceNotFoundError
-            ensure_voice_exists = None
-            find_voice = None
-        except Exception:
-            # partial import failed -> treat as piper-not-installed for download helpers
-            get_voices = None
-            download_voice = None
-            ensure_voice_exists = None
-            find_voice = None
-            VoiceNotFoundError = None
+    from piper import SynthesisConfig
 except ImportError:
     SynthesisConfig = None
-    get_voices = None
-    download_voice = None
+
+try:
+    # Download helpers of older Piper versions: some export download_voice, others
+    # ensure_voice_exists/find_voice. Current ones have neither; the CLI is used instead.
+    from piper.download import get_voices, ensure_voice_exists, find_voice, VoiceNotFoundError
+except ImportError:
     ensure_voice_exists = None
     find_voice = None
-    VoiceNotFoundError = None
+    try:
+        from piper.download import get_voices, download_voice, VoiceNotFoundError
+    except ImportError:
+        get_voices = None
+        download_voice = None
+        VoiceNotFoundError = None
 
 
 # Instantiate OAuth object (was referenced in code)
@@ -500,8 +529,16 @@ def load_app_config():
         "transcription_settings": {"whisper": {"allowed_models": ["tiny", "base", "small"], "compute_type": "int8", "device": "cpu"}},
         "tts_settings": {
             "piper": {"model_dir": str(PATHS.TTS_MODELS_DIR), "use_cuda": False, "synthesis_config": {"length_scale": 1.0, "noise_scale": 0.667, "noise_w": 0.8}},
-            "kokoro": {"model_dir": str(PATHS.KOKORO_TTS_MODELS_DIR), "command_template": "kokoro-tts {input} {output} --model {model_path} --voices {voices_path} --lang {lang} --voice {model_name}"}
+            "kokoro": {"model_dir": str(PATHS.KOKORO_TTS_MODELS_DIR), "command_template": "kokoro-tts {input} {output} --model {model_path} --voices {voices_path} --lang {lang} --voice {model_name}"},
+            "phonon": {"models": {"en": ""}},
+            "qwen3": {
+                "base_url": "", "model": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", "timeout": 600,
+                "languages": ["English", "German", "French", "Spanish", "Italian", "Portuguese", "Russian", "Chinese", "Japanese", "Korean"],
+                "speakers": ["vivian", "serena", "uncle_fu", "dylan", "eric", "ryan", "aiden", "ono_anna", "sohee"],
+            },
+            "skip_characters": DEFAULT_SKIP_CHARACTERS,
         },
+        "url_import_settings": {"enabled": True, "max_duration_minutes": 360, "timeout": 3600},
         "conversion_tools": {},
         "ocr_settings": {"ocrmypdf": {"language": "eng"}},
         "auth_settings": {"oidc_client_id": "", "oidc_client_secret": "", "oidc_server_metadata_url": "", "oidc_pkce": True, "admin_users": []},
@@ -755,7 +792,7 @@ def get_piper_voice(model_name: str, tts_settings: dict | None) -> "PiperVoice":
                     importlib.invalidate_caches()
                     piper_mod = importlib.import_module("piper")
                     from piper import PiperVoice as _PiperVoice  # noqa: F401
-                    from piper.synthesis import SynthesisConfig as _SynthesisConfig  # noqa: F401
+                    from piper import SynthesisConfig as _SynthesisConfig  # noqa: F401
                     globals().update({"PiperVoice": _PiperVoice, "SynthesisConfig": _SynthesisConfig})
                     logger.info("Successfully re-imported piper after CLI download.")
                 except Exception:
@@ -1162,7 +1199,7 @@ PIPER_VOICES_JSON_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/mai
 TTS_VOICES_CACHE_FILE = PATHS.DATA_DIR / "tts_voices.json"
 TTS_VOICES_TTL_SECONDS = 24 * 3600
 TTS_VOICES_RETRY_SECONDS = 300  # after an incomplete listing (offline, Kokoro models still downloading, ...)
-_tts_voices_memo: Optional[tuple] = None  # (expires_at, voices)
+_tts_voices_memo: Optional[tuple] = None  # (expires_at, voices, cache key)
 _tts_voices_lock = threading.Lock()
 
 
@@ -1172,7 +1209,22 @@ def installed_tts_engines() -> List[str]:
         engines.append("piper")
     if shutil.which("kokoro-tts"):
         engines.append("kokoro")
+    if phonon_available():
+        engines.append("phonon")
+    if qwen3_available(_tts_engine_settings("qwen3")):
+        engines.append("qwen3")
     return engines
+
+
+def _tts_engine_settings(engine_name: str) -> dict:
+    settings = APP_CONFIG.get("tts_settings", {}).get(engine_name)
+    return settings if isinstance(settings, dict) else {}
+
+
+def _tts_voices_cache_key() -> list:
+    """The cached voice list is rebuilt when the engines or the settings that shape the list change."""
+    qwen3 = _tts_engine_settings("qwen3")
+    return [installed_tts_engines(), _tts_engine_settings("phonon"), [qwen3.get("languages"), qwen3.get("speakers")]]
 
 
 def _piper_model_dir() -> Path:
@@ -1238,13 +1290,19 @@ def _collect_tts_voices() -> tuple:
             for voice in kokoro_voices:
                 voices.append({"id": f"kokoro/{lang}/{voice}", "name": f"Kokoro ({lang}): {voice}",
                                "language": {"name": f"Kokoro: {lang}"}, "local": True})
+    if phonon_available():
+        phonon_voices, phonon_complete = list_phonon_voices(_tts_engine_settings("phonon"))
+        voices += phonon_voices
+        complete = complete and phonon_complete
+    if qwen3_available(_tts_engine_settings("qwen3")):
+        voices += list_qwen3_voices(_tts_engine_settings("qwen3"))
     return sorted(voices, key=lambda v: v["name"]), complete
 
 
-def _read_tts_voices_cache(engines: List[str]) -> Optional[tuple]:
+def _read_tts_voices_cache(key: list) -> Optional[tuple]:
     try:
         data = json.loads(TTS_VOICES_CACHE_FILE.read_text(encoding="utf8"))
-        if data.get("engines") == engines and float(data["expires"]) > time.time() and isinstance(data["voices"], list):
+        if data.get("key") == key and float(data["expires"]) > time.time() and isinstance(data["voices"], list):
             return float(data["expires"]), data["voices"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
@@ -1258,20 +1316,20 @@ def available_tts_voices() -> List[dict]:
     listing was incomplete. Blocking; call it from a thread.
     """
     global _tts_voices_memo
+    key = json.loads(json.dumps(_tts_voices_cache_key(), default=str))  # as it is read back from the file
     memo = _tts_voices_memo
-    if memo and memo[0] > time.time():
+    if memo and memo[2] == key and memo[0] > time.time():
         return memo[1]
     with _tts_voices_lock:
         memo = _tts_voices_memo
-        if memo and memo[0] > time.time():
+        if memo and memo[2] == key and memo[0] > time.time():
             return memo[1]
-        engines = installed_tts_engines()
-        cached = _read_tts_voices_cache(engines)
+        cached = _read_tts_voices_cache(key)
         if cached is None:
             with open(PATHS.DATA_DIR / ".tts_voices.lock", "w") as lock_file:
                 # One process lists the voices; the others wait for its result instead of repeating the work.
                 fcntl.flock(lock_file, fcntl.LOCK_EX)
-                cached = _read_tts_voices_cache(engines)
+                cached = _read_tts_voices_cache(key)
                 if cached is None:
                     try:
                         voices, complete = _collect_tts_voices()
@@ -1281,12 +1339,12 @@ def available_tts_voices() -> List[dict]:
                     expires = time.time() + (TTS_VOICES_TTL_SECONDS if complete and voices else TTS_VOICES_RETRY_SECONDS)
                     tmp_file = TTS_VOICES_CACHE_FILE.with_name(f"{TTS_VOICES_CACHE_FILE.name}.tmp-{os.getpid()}")
                     try:
-                        tmp_file.write_text(json.dumps({"engines": engines, "expires": expires, "voices": voices}), encoding="utf8")
+                        tmp_file.write_text(json.dumps({"key": key, "expires": expires, "voices": voices}), encoding="utf8")
                         tmp_file.replace(TTS_VOICES_CACHE_FILE)
                     except OSError as e:
                         logger.warning(f"Could not cache the TTS voice list: {e}")
                     cached = (expires, voices)
-        _tts_voices_memo = cached
+        _tts_voices_memo = (*cached, key)
         return cached[1]
 
 
@@ -1331,6 +1389,63 @@ def run_command(
         raise Exception(msg)
     logger.debug("Command completed successfully: %s", printable)
     return subprocess.CompletedProcess(args=argv, returncode=returncode, stdout=stdout, stderr=stderr)
+
+class CommandFailed(Exception):
+    """A child process ended with an error; `output` is the end of what it wrote to stdout and stderr."""
+
+    def __init__(self, message: str, output: str):
+        super().__init__(message)
+        self.output = output
+
+
+def run_cancellable_command(
+    db: Session,
+    job_id: str,
+    command: List[str],
+    timeout: float,
+    label: str = "Conversion",
+    env: Optional[dict] = None,
+    cwd: Optional[Path] = None,
+    max_file_bytes: int = 0,
+) -> subprocess.CompletedProcess:
+    """
+    Runs a program for a job and polls the database for cancellation. Raises an exception on
+    failure, timeout and cancellation, after killing the whole process group. `max_file_bytes`
+    limits the size of every file the program writes.
+    """
+    output_snippet = 4000
+
+    def limit_resources():
+        _limit_resources_preexec()
+        if max_file_bytes:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (max_file_bytes, max_file_bytes))
+
+    logger.debug("Launching subprocess: %s", " ".join(shlex.quote(c) for c in command))
+    with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f, env=env, cwd=cwd,
+                                preexec_fn=limit_resources, start_new_session=True)
+        start = time.monotonic()
+        while True:
+            try:
+                ret = proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                ret = None
+            if ret is not None:
+                out, err = _read_tail(out_f, output_snippet), _read_tail(err_f, output_snippet)
+                if ret != 0:
+                    raise CommandFailed(f"{label} command failed (rc={ret}): {err}", f"{out}\n{err}")
+                return subprocess.CompletedProcess(args=command, returncode=ret, stdout=out, stderr=err)
+
+            job_status = _current_job_status(db, job_id)
+            if job_status in (None, "cancelled"):
+                logger.info("Job %s was %s; terminating its process.", job_id, job_status or "deleted")
+                _kill_process_tree(proc)
+                raise Exception(f"{label} cancelled")
+            if timeout and time.monotonic() - start > timeout:
+                logger.warning("%s command timed out after %ss; terminating.", label, timeout)
+                _kill_process_tree(proc)
+                raise Exception(f"{label} command timed out after {timeout:g}s")
+
 
 class SrtFormatter:
     def __init__(self):
@@ -1520,10 +1635,144 @@ def run_transcription_task(
         send_webhook_notification(job_id, app_config, base_url)
 
 
-@huey.task()
-def run_tts_task(job_id: str, input_path_str: str, output_path_str: str, model_name: str, tts_settings: dict, app_config: dict, base_url: str):
+def finish_task(job_id: str, app_config: dict, base_url: str):
+    """Last step of a task: updates the batch the job belongs to and sends the webhook."""
     db = SessionLocal()
-    input_path = Path(input_path_str)
+    try:
+        job = get_job(db, job_id)
+        parent_job_id = job.parent_job_id if job else None
+    finally:
+        db.close()
+    if parent_job_id:
+        _update_parent_zip_job_progress(parent_job_id)
+    send_webhook_notification(job_id, app_config, base_url)
+
+
+def _fetch_media(job_id: str, url: str, download_dir: Path, app_config: dict, output_suffix: str) -> Optional[tuple]:
+    """
+    Downloads the audio behind a link and turns the job into one for an uploaded file with the
+    title of the recording. Returns (input path, output path), or None if there is nothing to do.
+    """
+    settings = app_config.get("url_import_settings", {})
+    max_bytes = int(app_config.get("app_settings", {}).get("max_file_size_bytes", 100 * 1024 * 1024))
+    db = SessionLocal()
+    try:
+        job = get_job(db, job_id)
+        if not job or job.status == "cancelled":
+            return None
+        update_job_status(db, job_id, "processing", progress=0)
+        validate_media_url(url)
+        download_dir.mkdir(parents=True, exist_ok=True)
+        with GuardedProxy() as proxy:
+            command = build_download_command(url, download_dir, proxy.url, max_bytes, float(settings.get("max_duration_minutes") or 0))
+            try:
+                output = run_cancellable_command(
+                    db, job_id, command, timeout=float(settings.get("timeout") or 3600), label="Download",
+                    env=download_environment(download_dir), cwd=download_dir, max_file_bytes=max_bytes,
+                ).stdout
+            except CommandFailed as e:
+                raise ValueError(explain_failure(e.output)) from e
+        media_path, title = find_download(download_dir)
+        if media_path is None:
+            raise ValueError(explain_failure(output))
+        if _current_job_status(db, job_id) in (None, "cancelled"):
+            return None
+
+        file_name = f"{title or 'recording'}{media_path.suffix}"
+        output_path = PATHS.PROCESSED_DIR / f"{Path(safe_basename(file_name)).stem}_{job_id}{output_suffix}"
+        job = get_job(db, job_id)
+        job.original_filename = file_name
+        job.input_filepath = str(media_path)
+        job.input_filesize = media_path.stat().st_size
+        job.processed_filepath = str(output_path)
+        db.commit()
+        return media_path, output_path
+    except Exception as e:
+        logger.exception(f"Could not fetch the audio for job {job_id}")
+        update_job_status(db, job_id, "failed", error=f"Could not fetch the audio: {e}")
+        return None
+    finally:
+        db.close()
+
+
+@huey.task()
+def run_url_transcription_task(job_id: str, url: str, model_size: str, whisper_settings: dict, app_config: dict, base_url: str, generate_timestamps: bool = False,
+                               language: Optional[str] = None):
+    """Downloads the audio behind a link (see filewizard/media_fetch.py) and transcribes it."""
+    download_dir = PATHS.CHUNK_TMP_DIR / f"url_{job_id}"
+    try:
+        fetched = _fetch_media(job_id, url, download_dir, app_config, ".srt" if generate_timestamps else ".txt")
+        if fetched:
+            # Also reports the result, like the transcription of an uploaded file.
+            run_transcription_task.call_local(job_id, str(fetched[0]), str(fetched[1]), model_size, whisper_settings,
+                                              app_config, base_url, generate_timestamps=generate_timestamps, language=language)
+        else:
+            finish_task(job_id, app_config, base_url)
+    finally:
+        shutil.rmtree(download_dir, ignore_errors=True)
+
+
+# Characters per call of a speech engine. Kokoro loads its model for every call, so it gets more at once.
+TTS_CHUNK_CHARS = 500
+KOKORO_CHUNK_CHARS = 4000
+
+
+def _piper_synthesizer(voice_name: str, settings: dict):
+    voice = get_piper_voice(voice_name, settings)
+    synthesis_config = None
+    params = settings.get("synthesis_config")
+    if SynthesisConfig and isinstance(params, dict):
+        # The settings keep the name "noise_w" that older Piper versions used.
+        values = {"length_scale": params.get("length_scale"), "noise_scale": params.get("noise_scale"),
+                  "noise_w_scale": params.get("noise_w_scale", params.get("noise_w"))}
+        synthesis_config = SynthesisConfig(**{key: float(value) for key, value in values.items() if value is not None})
+
+    def synthesize(text: str) -> tuple:
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as wav_file:
+            wav_file.setnchannels(1)
+            wav_file.setsampwidth(2)
+            wav_file.setframerate(voice.config.sample_rate)
+            voice.synthesize_wav(text, wav_file, synthesis_config)
+        buffer.seek(0)
+        return read_wav(buffer)
+
+    return synthesize
+
+
+def _kokoro_synthesizer(lang: str, voice_name: str, settings: dict, db: Session, job_id: str, work_dir: Path):
+    command_template = settings.get("command_template")
+    if not command_template:
+        raise ValueError("Kokoro TTS command_template is not defined in settings.")
+    text_path, wav_path = work_dir / "text.txt", work_dir / "speech.wav"
+    command = validate_and_build_command(command_template, {
+        "input": str(text_path), "output": str(wav_path), "lang": lang, "model_name": voice_name,
+        "model_path": str(PATHS.KOKORO_MODEL_FILE), "voices_path": str(PATHS.KOKORO_VOICES_FILE),
+    })
+
+    def synthesize(text: str) -> tuple:
+        text_path.write_text(text, encoding="utf-8")
+        wav_path.unlink(missing_ok=True)
+        run_cancellable_command(db, job_id, command, timeout=float(settings.get("timeout") or 300), label="Kokoro TTS")
+        if not wav_path.exists():
+            raise FileNotFoundError("Kokoro TTS command did not produce an output file.")
+        return read_wav(str(wav_path))
+
+    return synthesize
+
+
+@huey.task()
+def run_tts_task(job_id: str, input_path_str: str, output_path_str: str, model_name: str, tts_settings: dict, app_config: dict, base_url: str, options: Optional[dict] = None):
+    """
+    Reads a text, Markdown, EPUB or PDF file aloud. The text is synthesized in pieces, which gives
+    progress, lets a cancellation take effect and marks the chapters; the suffix of the output
+    path selects the format.
+    """
+    options = options or {}
+    db = SessionLocal()
+    input_path, output_path = Path(input_path_str), Path(output_path_str)
+    tmp_output = output_path.with_name(f"{output_path.stem}.tmp-{uuid.uuid4().hex}{output_path.suffix}")
+    work_dir = PATHS.PROCESSED_DIR / f".tmp-{job_id}"
     try:
         job = get_job(db, job_id)
         if not job or job.status == 'cancelled':
@@ -1532,88 +1781,93 @@ def run_tts_task(job_id: str, input_path_str: str, output_path_str: str, model_n
         validate_tts_model_name(model_name)
         update_job_status(db, job_id, "processing")
 
-        engine, actual_model_name = "piper", model_name
-        if '/' in model_name:
-            parts = model_name.split('/', 1)
-            engine = parts[0]
-            actual_model_name = parts[1]
+        book = load_book(input_path)
+        chapters = select_chapters(book, options.get("skip_chapters"), options.get("skip_front_matter", True))
+        engine_name, _, voice_name = model_name.partition("/")
+        if not voice_name:
+            engine_name, voice_name = "piper", model_name
+        chunk_chars = KOKORO_CHUNK_CHARS if engine_name == "kokoro" else TTS_CHUNK_CHARS
+        skip_characters = options.get("skip_characters", DEFAULT_SKIP_CHARACTERS)
+        script = [(chapter.title, split_for_speech(clean_for_speech(chapter.text, skip_characters), chunk_chars)) for chapter in chapters]
+        script = [(title, chunks) for title, chunks in script if chunks]
+        total_chars = sum(len(chunk) for _title, chunks in script for chunk in chunks)
+        if not total_chars:
+            raise ValueError("No readable text is left after applying the skip options.")
 
-
-        logger.info(f"Starting TTS for job {job_id} using engine '{engine}' with model '{actual_model_name}'")
-        out_path = Path(output_path_str)
-        tmp_out = out_path.with_name(f"{out_path.stem}.tmp-{uuid.uuid4().hex}{out_path.suffix}")
-
-        if engine == "piper":
-            piper_settings = tts_settings.get("piper", {})
-            voice = get_piper_voice(actual_model_name, piper_settings)
-
-            with open(input_path, 'r', encoding='utf-8') as f:
-                text_to_speak = f.read()
-
-            synthesis_params = piper_settings.get("synthesis_config", {})
-            synthesis_config = SynthesisConfig(**synthesis_params) if SynthesisConfig else None
-
-            with wave.open(str(tmp_out), "wb") as wav_file:
-                wav_file.setnchannels(1)
-                wav_file.setsampwidth(2)
-                wav_file.setframerate(voice.config.sample_rate)
-                voice.synthesize_wav(text_to_speak, wav_file, synthesis_config)
-
-        elif engine == "kokoro":
-            kokoro_settings = tts_settings.get("kokoro", {})
-            command_template_str = kokoro_settings.get("command_template")
-            if not command_template_str:
-                raise ValueError("Kokoro TTS command_template is not defined in settings.")
-
-            try:
-                lang, voice_name = actual_model_name.split('/', 1)
-            except ValueError:
-                raise ValueError(f"Invalid Kokoro model format. Expected 'lang/voice', but got '{actual_model_name}'.")
-
-            mapping = {
-                "input": str(input_path),
-                "output": str(tmp_out),
-                "lang": lang,
-                "model_name": voice_name,
-                "model_path": str(PATHS.KOKORO_MODEL_FILE),
-                "voices_path": str(PATHS.KOKORO_VOICES_FILE),
-            }
-
-            command = validate_and_build_command(command_template_str, mapping)
-            logger.info(f"Executing Kokoro TTS command: {' '.join(command)}")
-            run_command(command, timeout=kokoro_settings.get("timeout", 300))
-
-            if not tmp_out.exists():
-                raise FileNotFoundError("Kokoro TTS command did not produce an output file.")
-
+        logger.info(f"Starting TTS for job {job_id} with '{model_name}': {len(script)} chapters, {total_chars} characters")
+        shutil.rmtree(work_dir, ignore_errors=True)
+        work_dir.mkdir(parents=True)
+        engine_settings = tts_settings.get(engine_name) or {}
+        if engine_name == "piper":
+            synthesize = _piper_synthesizer(voice_name, engine_settings)
         else:
-            raise ValueError(f"Unsupported TTS engine: {engine}")
+            lang, voice_name = voice_name.split("/", 1)
+            if engine_name == "kokoro":
+                synthesize = _kokoro_synthesizer(lang, voice_name, engine_settings, db, job_id, work_dir)
+            elif engine_name == "phonon":
+                synthesize = phonon_synthesizer(lang, voice_name, engine_settings)
+            else:
+                synthesize = qwen3_synthesizer(lang, voice_name, engine_settings)
 
-        tmp_out.replace(out_path)
-        mark_job_as_completed(db, job_id, output_filepath_str=output_path_str, preview="Successfully generated audio.")
+        done_chars, last_check = 0, time.monotonic()
+        with SpeechRecorder(work_dir / "speech.pcm") as recorder:
+            for title, chunks in script:
+                recorder.start_chapter(title)
+                for chunk in chunks:
+                    recorder.add(*synthesize(chunk))
+                    done_chars += len(chunk)
+                    if output_path.suffix == ".wav" and recorder.samples * 2 > MAX_WAV_BYTES:
+                        raise ValueError("The recording is too long for a WAV file (4 GB); choose MP3 or M4B instead.")
+                    if time.monotonic() - last_check > 1:
+                        last_check = time.monotonic()
+                        if _current_job_status(db, job_id) in (None, "cancelled"):
+                            logger.info(f"Job {job_id} was cancelled or deleted during speech synthesis. Stopping.")
+                            return
+                        update_job_status(db, job_id, "processing", progress=min(95, 95 * done_chars // total_chars))
+        if not recorder.samples:
+            raise ValueError("The speech engine returned no audio.")
+
+        if output_path.suffix == ".wav":
+            write_wav(recorder, tmp_output)
+        else:
+            metadata_path, cover_path = work_dir / "metadata.txt", None
+            title = book.title or Path(job.original_filename).stem
+            metadata_path.write_text(ffmetadata(recorder, title, book.author), encoding="utf-8")
+            if book.cover:
+                cover_path = work_dir / "cover.img"
+                cover_path.write_bytes(book.cover)
+            command = ffmpeg_command(recorder, metadata_path, cover_path, tmp_output)
+            try:
+                run_cancellable_command(db, job_id, command, timeout=6 * 3600, label="Audio encoding")
+            except CommandFailed:
+                if cover_path is None:
+                    raise
+                logger.warning("Encoding with the cover image failed for job %s; trying again without it.", job_id)
+                command = ffmpeg_command(recorder, metadata_path, None, tmp_output)
+                run_cancellable_command(db, job_id, command, timeout=6 * 3600, label="Audio encoding")
+
+        tmp_output.replace(output_path)
+        preview = "Successfully generated audio."
+        if len(book.chapters) > 1:
+            read = {id(chapter) for chapter in chapters}
+            preview = f"Read {len(chapters)} of {len(book.chapters)} chapters.\n" + "\n".join(
+                f"{number}. {chapter.title}{'' if id(chapter) in read else ' (skipped)'}" for number, chapter in enumerate(book.chapters, 1))
+        mark_job_as_completed(db, job_id, output_filepath_str=output_path_str, preview=preview)
         logger.info(f"TTS for job {job_id} completed.")
 
     except Exception as e:
         logger.exception(f"ERROR during TTS for job {job_id}")
         update_job_status(db, job_id, "failed", error=f"TTS failed: {e}")
     finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
         try:
             ensure_path_is_safe(input_path, [PATHS.UPLOADS_DIR, PATHS.CHUNK_TMP_DIR])
             input_path.unlink(missing_ok=True)
+            tmp_output.unlink(missing_ok=True)
         except Exception:
-            logger.exception("Failed to cleanup input file after TTS.")
+            logger.exception("Failed to clean up after TTS.")
         db.close()
-
-        # If this was a sub-job, trigger a progress update for its parent.
-        db_for_check = SessionLocal()
-        try:
-            job = get_job(db_for_check, job_id)
-            if job and job.parent_job_id:
-                _update_parent_zip_job_progress(job.parent_job_id)
-        finally:
-            db_for_check.close()
-
-        send_webhook_notification(job_id, app_config, base_url)
+        finish_task(job_id, app_config, base_url)
 
 PREVIEW_MAX_CHARS = 2000
 
@@ -1849,7 +2103,6 @@ def run_conversion_task(job_id: str,
     job_output_dir: Optional[Path] = None
     lo_profile_dir: Optional[Path] = None
 
-    POLL_INTERVAL = 1.0
     STDERR_SNIPPET = 4000
 
     def _parse_task_key(tool_name: str, tk: str, tool_cfg: dict, mapping: dict):
@@ -1905,39 +2158,6 @@ def run_conversion_task(job_id: str,
                 mapping["output_ext"] = PANDOC_WRITERS.get(mapping["output_ext"], mapping["output_ext"])
         except Exception:
             logger.exception("Failed to parse task_key for tool %s; continuing with defaults.", tool_name)
-
-    def _run_cancellable_command(command: List[str], timeout: int, env: Optional[Dict[str, str]] = None,
-                                 cwd: Optional[Path] = None) -> subprocess.CompletedProcess:
-        """Runs the tool, polling the DB for cancellation. Raises Exception on failure/timeout/cancel."""
-        logger.debug("Launching conversion subprocess: %s", " ".join(shlex.quote(c) for c in command))
-        with tempfile.TemporaryFile() as out_f, tempfile.TemporaryFile() as err_f:
-            proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out_f, stderr=err_f,
-                                    env=env, cwd=cwd, preexec_fn=_limit_resources_preexec, start_new_session=True)
-            start = time.monotonic()
-            while True:
-                try:
-                    ret = proc.wait(timeout=POLL_INTERVAL)
-                except subprocess.TimeoutExpired:
-                    ret = None
-                if ret is not None:
-                    err = _read_tail(err_f, STDERR_SNIPPET)
-                    if ret != 0:
-                        raise Exception(f"Conversion command failed (rc={ret}): {err}")
-                    return subprocess.CompletedProcess(args=command, returncode=ret, stdout=_read_tail(out_f, STDERR_SNIPPET), stderr=err)
-
-                job_status = _current_job_status(db, job_id)
-                if job_status is None:
-                    logger.warning("Job %s disappeared; killing conversion process.", job_id)
-                    _kill_process_tree(proc)
-                    raise Exception("Job disappeared during conversion")
-                if job_status == "cancelled":
-                    logger.info("Job %s cancelled; terminating conversion process.", job_id)
-                    _kill_process_tree(proc)
-                    raise Exception("Conversion cancelled")
-                if timeout and time.monotonic() - start > timeout:
-                    logger.warning("Conversion command timed out after %ss; terminating.", timeout)
-                    _kill_process_tree(proc)
-                    raise Exception(f"Conversion command timed out after {timeout}s")
 
     try:
         job = get_job(db, job_id)
@@ -2013,7 +2233,8 @@ def run_conversion_task(job_id: str,
             command.insert(1, f"-env:UserInstallation={lo_profile_dir.as_uri()}")
 
         logger.info("Executing command: %s", " ".join(shlex.quote(c) for c in command))
-        _run_cancellable_command(command, timeout=int(tool_config.get("timeout", 300)), env=command_env, cwd=command_cwd)
+        run_cancellable_command(db, job_id, command, timeout=int(tool_config.get("timeout", 300)),
+                                env=command_env, cwd=command_cwd)
 
         if not (temp_output_file.exists() and temp_output_file.stat().st_size > 0):
             produced = _find_tool_output(job_output_dir, current_input_path.stem, output_path.suffix.lstrip('.'))
@@ -2071,6 +2292,21 @@ def run_conversion_task(job_id: str,
         except Exception:
             logger.exception("Failed to send webhook notification after conversion.")
 
+def resolve_tts_options(options: dict, app_config: dict) -> dict:
+    """Validates the text-to-speech options of a request and fills in defaults. Raises ValueError."""
+    tts_format = (options.get("tts_format") or "wav").lower()
+    if tts_format not in AUDIO_FORMATS:
+        raise ValueError(f"Invalid tts_format '{tts_format}'. Allowed: {', '.join(AUDIO_FORMATS)}")
+    skip_characters = options.get("skip_characters")
+    if skip_characters is None:
+        skip_characters = str(app_config.get("tts_settings", {}).get("skip_characters", DEFAULT_SKIP_CHARACTERS) or "")
+    if len(skip_characters) > MAX_SKIP_CHARACTERS:
+        raise ValueError(f"Too many characters to skip (at most {MAX_SKIP_CHARACTERS}).")
+    parse_skip_chapters(options.get("skip_chapters"))
+    return {"tts_format": tts_format, "skip_characters": skip_characters, "skip_chapters": options.get("skip_chapters") or "",
+            "skip_front_matter": options.get("skip_front_matter", True)}
+
+
 OCR_IMAGE_EXTENSIONS = frozenset({'.png', '.jpg', '.jpeg', '.tiff', '.tif', '.bmp', '.webp'})
 
 
@@ -2123,18 +2359,23 @@ def dispatch_single_file_job(original_filename: str, input_filepath: str, task_t
             language=language,
         )
     elif task_type == "tts":
+        if parent_job_id and Path(safe_filename).suffix.lower() not in TTS_EXTENSIONS:
+            logger.info(f"Skipping '{original_filename}' from batch job '{parent_job_id}': text-to-speech does not accept this file type.")
+            final_path.unlink(missing_ok=True)
+            return None
         try:
             validate_tts_model_name(options.get("model_name"))
+            tts_options = resolve_tts_options(options, app_config)
         except ValueError as e:
             logger.warning(f"Not dispatching TTS for '{original_filename}': {e}")
             final_path.unlink(missing_ok=True)
             return None
         tts_config = app_config.get("tts_settings", {})
         stem = Path(safe_filename).stem
-        processed_path = PATHS.PROCESSED_DIR / f"{stem}_{job_id}.wav"
+        processed_path = PATHS.PROCESSED_DIR / f"{stem}_{job_id}.{tts_options['tts_format']}"
         job_data.processed_filepath = str(processed_path)
         create_job(db=db, job=job_data)
-        run_tts_task(job_data.id, str(final_path), str(processed_path), options.get("model_name"), tts_config, app_config, base_url)
+        run_tts_task(job_data.id, str(final_path), str(processed_path), options.get("model_name"), tts_config, app_config, base_url, options=tts_options)
     elif task_type == "ocr":
         stem, suffix = Path(safe_filename).stem, Path(safe_filename).suffix.lower()
         if suffix not in OCR_IMAGE_EXTENSIONS and suffix != '.pdf':
@@ -3224,6 +3465,7 @@ def _validate_task_options(task_type: str, options: dict, is_zip: bool) -> Optio
             options["language"] = validate_whisper_language(options.get("language"))
         elif task_type == "tts":
             validate_tts_model_name(options.get("model_name"))
+            options.update(resolve_tts_options(options, APP_CONFIG))
         elif task_type == "ocr":
             ocr_settings = APP_CONFIG.get("ocr_settings", {}).get("ocrmypdf", {})
             options["ocr_language"] = resolve_ocr_language(options.get("ocr_language"), ocr_settings)
@@ -3270,7 +3512,9 @@ async def finalize_upload(request: Request, payload: FinalizeUploadPayload, user
         is_zip = Path(safe_filename).suffix == '.zip'
         options = {"model_size": payload.model_size, "language": payload.language, "model_name": payload.model_name,
                    "output_format": payload.output_format, "generate_timestamps": payload.generate_timestamps,
-                   "ocr_language": payload.ocr_language, "callback_url": payload.callback_url}
+                   "ocr_language": payload.ocr_language, "tts_format": payload.tts_format,
+                   "skip_characters": payload.skip_characters, "skip_chapters": payload.skip_chapters,
+                   "skip_front_matter": payload.skip_front_matter, "callback_url": payload.callback_url}
         tool, task_key = _validate_task_options(payload.task_type, options, is_zip) or (None, None)
     except HTTPException:
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -3443,6 +3687,8 @@ async def api_process_file(
     generate_timestamps: bool = Form(False),
     language: Optional[str] = Form(None),
     ocr_language: Optional[str] = Form(None),
+    tts_format: str = Form("wav"), skip_characters: Optional[str] = Form(None),
+    skip_chapters: str = Form(""), skip_front_matter: bool = Form(True),
     db: Session = Depends(get_db), user: dict = Depends(require_api_user)
 ):
     """
@@ -3473,13 +3719,15 @@ async def api_process_file(
             raise HTTPException(status_code=400, detail=str(e))
         processed_path = PATHS.PROCESSED_DIR / f"{stem}_{job_id}{'.srt' if generate_timestamps else '.txt'}"
     elif task_type == "tts":
-        if not is_allowed_file(file.filename, {".txt"}):
-            raise HTTPException(status_code=400, detail="Invalid file type for TTS, requires .txt")
+        if not is_allowed_file(file.filename, TTS_EXTENSIONS):
+            raise HTTPException(status_code=400, detail=f"Invalid file type for TTS, requires one of {', '.join(sorted(TTS_EXTENSIONS))}")
         try:
             validate_tts_model_name(model_name)
+            tts_options = resolve_tts_options({"tts_format": tts_format, "skip_characters": skip_characters, "skip_chapters": skip_chapters,
+                                               "skip_front_matter": skip_front_matter}, APP_CONFIG)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        processed_path = PATHS.PROCESSED_DIR / f"{stem}_{job_id}.wav"
+        processed_path = PATHS.PROCESSED_DIR / f"{stem}_{job_id}.{tts_options['tts_format']}"
     elif task_type == "conversion":
         if not output_format:
             raise HTTPException(status_code=400, detail="output_format is required for conversion task.")
@@ -3537,7 +3785,7 @@ async def api_process_file(
             language=validated_language,
         )
     elif task_type == "tts":
-        run_tts_task(job_id, str(upload_path), str(processed_path), model_name, APP_CONFIG.get("tts_settings", {}), APP_CONFIG, base_url)
+        run_tts_task(job_id, str(upload_path), str(processed_path), model_name, APP_CONFIG.get("tts_settings", {}), APP_CONFIG, base_url, options=tts_options)
     elif task_type == "conversion":
         run_conversion_task(job_id, str(upload_path), str(processed_path), tool, task_key, conversion_tools, APP_CONFIG, base_url)
     elif task_type == "ocr":
@@ -3546,6 +3794,39 @@ async def api_process_file(
         run_image_ocr_task(job_id, str(upload_path), str(processed_path), APP_CONFIG, base_url, ocr_language)
 
     return {"job_id": job_id, "status": "pending"}
+
+
+def url_import_enabled() -> bool:
+    return bool(APP_CONFIG.get("url_import_settings", {}).get("enabled", True)) and importlib.util.find_spec("yt_dlp") is not None
+
+
+@app.post("/api/v1/transcribe-url", response_model=JobSchema, status_code=status.HTTP_202_ACCEPTED)
+async def transcribe_url(request: Request, payload: TranscribeUrlPayload, user: dict = Depends(require_user_or_api), db: Session = Depends(get_db)):
+    """Transcribes the audio behind a link: a YouTube video, a podcast episode or feed (newest episode), or a media file."""
+    _enforce_rate_limit(_api_rate_limiter, request)
+    if not url_import_enabled():
+        raise HTTPException(status_code=403, detail="Transcribing links is disabled on this server.")
+    webhook_config = APP_CONFIG.get("webhook_settings", {})
+    if payload.callback_url and not is_allowed_callback_url(payload.callback_url, webhook_config.get("allowed_callback_urls", [])):
+        raise HTTPException(status_code=400, detail="Provided callback_url is not allowed.")
+    whisper_settings = APP_CONFIG.get("transcription_settings", {}).get("whisper", {})
+    try:
+        url = validate_media_url(payload.url)
+        model_size = resolve_whisper_model(payload.model_size, whisper_settings)
+        language = validate_whisper_language(payload.language)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _enforce_disk_space()
+
+    job_id = uuid.uuid4().hex
+    job = create_job(db=db, job=JobCreate(
+        id=job_id, user_id=user['sub'], task_type="transcription",
+        original_filename=url,  # replaced by the title once the recording is downloaded
+        input_filepath=str(PATHS.CHUNK_TMP_DIR / f"url_{job_id}" / "media"), callback_url=payload.callback_url,
+    ))
+    run_url_transcription_task(job_id, url, model_size, whisper_settings, APP_CONFIG, str(request.base_url),
+                               generate_timestamps=payload.generate_timestamps, language=language)
+    return job
 
 
 # --- Chunked API endpoints (optional) ---
@@ -3617,7 +3898,9 @@ async def get_index(request: Request):
         "user": user, "is_admin": admin_status,
         "whisper_models": sorted(list(whisper_models)),
         "whisper_languages": WHISPER_LANGUAGES,
-        "conversion_tools": conversion_tools, "upload_limits": upload_limits, "local_only_mode": LOCAL_ONLY_MODE
+        "conversion_tools": conversion_tools, "upload_limits": upload_limits, "local_only_mode": LOCAL_ONLY_MODE,
+        "url_import_enabled": url_import_enabled(),
+        "skip_characters": APP_CONFIG.get("tts_settings", {}).get("skip_characters") or "",
     })
 
 

@@ -41,7 +41,7 @@ def _escape_like(term: str) -> str:
 # Formats that are compressed already; they are stored in ZIP downloads as they are.
 PRECOMPRESSED_SUFFIXES = frozenset({
     ".7z", ".aac", ".avif", ".azw3", ".bz2", ".cbz", ".docx", ".epub", ".flac", ".gif", ".gz", ".heic",
-    ".heif", ".jpeg", ".jpg", ".jxl", ".m4a", ".m4v", ".mkv", ".mobi", ".mov", ".mp3", ".mp4", ".odp",
+    ".heif", ".jpeg", ".jpg", ".jxl", ".m4a", ".m4b", ".m4v", ".mkv", ".mobi", ".mov", ".mp3", ".mp4", ".odp",
     ".ods", ".odt", ".ogg", ".opus", ".pdf", ".png", ".pptx", ".webm", ".webp", ".xlsx", ".xz", ".zip",
 })
 

@@ -12,3 +12,5 @@ huey
 SQLAlchemy
 python-multipart
 pypandoc_binary
+markdown-it-py
+yt-dlp

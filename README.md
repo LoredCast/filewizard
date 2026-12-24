@@ -13,9 +13,9 @@ A self-hosted, browser-based utility for file conversion, OCR and audio transcri
 
 ## Features
 - Convert between many file formats; extendable via `settings.yml` to add any CLI tool.
-- OCR for PDFs and images (`tesseract` / `ocrmypdf`), with per-job multi-language selection.
-- Audio/video transcription using Whisper models with optional language pinning and SRT timestamps.
-- Text-to-speech synthesis via Piper TTS (all images) and Kokoro TTS (`latest` / `cuda`).
+- OCR for PDFs and images (`tesseract` / `ocrmypdf`) in many languages, selectable per job.
+- Audio/video transcription using Whisper models, from files or from YouTube, podcast and media links, with optional language pinning and SRT timestamps.
+- Text-to-speech for text, Markdown, EPUB and PDF files with Piper, Kokoro (`latest` / `cuda`), [Phonon](https://github.com/gradium-ai/xn-ptts) or your own Qwen3-TTS server; output as WAV, MP3 or M4B audiobook with chapters and cover.
 - Simple, responsive dark UI with drag-and-drop (full conversion, OCR, Whisper, and TTS option pickers) and saved preferences.
 - Background job processing with real-time status updates, searchable/paginated history, and in-browser text output preview with one-click copy.
 - `/settings` page for configuring conversion tools, testing OIDC connections, and creating revocable per-user API keys for headless automation (`n8n`, `curl`, scripts).
@@ -89,8 +89,22 @@ https://github.com/LoredCast/filewizard/wiki
 ## Usage
 1. Open `http://127.0.0.1:8000`.
 2. Drag & drop or choose files.
-3. Select action: Convert, OCR, or Transcribe.
+3. Select action: Convert, OCR, Transcribe, or Text-to-Speech.
 4. Track job progress in the History table (updates automatically).
+
+### Text-to-speech and audiobooks
+- **Output:** *Audiobook (M4B)* and *MP3* carry chapter marks, title, author and the EPUB's cover image. Chapters come from the table of contents of an EPUB, or the headings of a Markdown file.
+- **Characters not to read:** these are left out of the text, e.g. `*`, `_` or `#`. The default is `tts_settings.skip_characters`.
+- **Chapters to skip:** numbers, ranges and words from the title, separated by commas: `1-3, 7, Appendix`. Numbers count from 1 in the order of the file. Cover, table of contents, copyright page and index are skipped unless you turn that off. Footnotes, page numbers and Markdown code blocks are never read.
+- **Phonon** runs on the CPU (x86-64 with AVX2, or ARM64) and downloads its English model (Apache-2.0) on first use. Models for other languages can be added under `tts_settings.phonon.models` in `config/settings.yml`; they are licensed CC BY-NC 4.0 (no commercial use) and need a Hugging Face account and `HF_TOKEN`.
+- **Qwen3-TTS** needs a separate server, usually with a GPU: see [docs/docker.md](docs/docker.md#qwen3-tts).
+
+### Transcribing links
+Paste a link to a YouTube video, a podcast episode or feed (the newest episode is used), or a media file below *Start Transcription*. The audio is fetched with [yt-dlp](https://github.com/yt-dlp/yt-dlp), which supports many more sites. Links into your own network are refused, and live streams are not supported. Admins can turn this off or limit the length of recordings on the settings page. Only transcribe what you are allowed to download.
+
+API: `POST /api/v1/transcribe-url` with `{"url": "https://…", "model_size": "base", "generate_timestamps": false}`; an optional `callback_url` works as for `/api/v1/process`. For text-to-speech, `/api/v1/process` takes `tts_format` (`wav`, `mp3`, `m4b`), `skip_characters`, `skip_chapters` and `skip_front_matter`.
+
+Sites change often. If YouTube links stop working, update the image; a new yt-dlp release usually fixes it.
 
 # Tools Table
 

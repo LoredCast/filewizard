@@ -32,7 +32,29 @@ tts_settings:
       noise_w: 0.8
   kokoro:
     model_dir: "./models/tts/kokoro"
-    command_template: "kokoro-tts {input} {output} --model {model_path} --voices {voices_path} --voice {model_name}"
+    command_template: "kokoro-tts {input} {output} --model {model_path} --voices {voices_path} --lang {lang} --voice {model_name}"
+  # Phonon runs on the CPU (x86-64 with AVX2, or ARM64). Language -> model; "" is the English model of the
+  # installed package (Apache-2.0). Models for other languages are licensed CC BY-NC 4.0 (no commercial use)
+  # and gated: accept the terms on Hugging Face and set HF_TOKEN.
+  phonon:
+    models:
+      en: ""
+      # fr: "hf://gradium/phonon-40m-fr"
+      # de: "hf://gradium/phonon-40m-de"
+  # Qwen3-TTS needs its own server with an OpenAI-style speech API, e.g. vLLM-Omni on a GPU (docs/docker.md).
+  # An API key, if the server wants one, goes into the environment variable QWEN3_TTS_API_KEY.
+  qwen3:
+    base_url: ""  # e.g. "http://qwen-tts:8091/v1"; empty = off
+    model: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+    timeout: 600
+  # Characters that are left out when text is read aloud.
+  skip_characters: "*_#~`|^\\"
+
+# Transcription of YouTube, podcast and media links
+url_import_settings:
+  enabled: True
+  max_duration_minutes: 360  # 0 = no limit
+  timeout: 3600  # seconds for the download
 
 app_settings:
   model_concurrency: 1

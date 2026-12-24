@@ -27,6 +27,8 @@ UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 MAX_UPLOAD_CHUNKS = 100_000
 ZIP_JUNK_RE = re.compile(r"(^|/)(__MACOSX/|\._|\.DS_Store$|Thumbs\.db$)")
 _TTS_NAME_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+# Ids of Phonon's catalogue voices are random and may start with "_" or "-". They are never part of a command line.
+_PHONON_VOICE_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _OCR_LANG_RE = re.compile(r"^[A-Za-z0-9_]{2,32}$")
 _WHISPER_LANG_RE = re.compile(r"^[a-z]{2,3}$")
 
@@ -233,12 +235,14 @@ def validate_whisper_language(language: Optional[str]) -> Optional[str]:
 
 
 def validate_tts_model_name(model_name: Optional[str]) -> str:
-    """Accepts 'piper/<voice>', '<voice>' (Piper) or 'kokoro/<lang>/<voice>'."""
+    """Accepts '<voice>' (Piper), 'piper/<voice>', or '<engine>/<language>/<voice>' for Kokoro, Phonon and Qwen3."""
     if not isinstance(model_name, str) or not model_name:
         raise ValueError("A TTS voice (model_name) is required.")
     parts = model_name.split("/")
     engine, names = (parts[0], parts[1:]) if len(parts) > 1 else ("piper", parts)
-    expected = {"piper": 1, "kokoro": 2}.get(engine)
+    expected = {"piper": 1, "kokoro": 2, "phonon": 2, "qwen3": 2}.get(engine)
+    if engine == "phonon" and len(names) == 2 and _PHONON_VOICE_RE.fullmatch(names[1]):
+        names = [names[0], "x"]  # checked; only the language is left
     if expected != len(names) or not all(_TTS_NAME_PART_RE.fullmatch(n) and ".." not in n for n in names):
         raise ValueError(f"Invalid TTS voice '{model_name}'.")
     return model_name

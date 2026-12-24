@@ -1,3 +1,31 @@
+{% macro tts_options(prefix) %}
+                                <div class="form-control">
+                                    <label for="{{ prefix }}-tts-format-select">Output</label>
+                                    <select id="{{ prefix }}-tts-format-select">
+                                        <option value="wav">WAV</option>
+                                        <option value="mp3">MP3</option>
+                                        <option value="m4b">Audiobook (M4B)</option>
+                                    </select>
+                                </div>
+                                <details class="more-options">
+                                    <summary>Skip text and chapters</summary>
+                                    <div class="form-control">
+                                        <label for="{{ prefix }}-tts-skip-characters">Characters not to read</label>
+                                        <input type="text" id="{{ prefix }}-tts-skip-characters" class="text-input" maxlength="100" value="{{ skip_characters }}" autocomplete="off" spellcheck="false">
+                                    </div>
+                                    <div class="form-control">
+                                        <label for="{{ prefix }}-tts-skip-chapters">Chapters to skip</label>
+                                        <input type="text" id="{{ prefix }}-tts-skip-chapters" class="text-input" maxlength="1000" placeholder="1-3, 7, Appendix" autocomplete="off"
+                                               title="Numbers, ranges or words from the title, separated by commas. Applies to EPUB and Markdown files.">
+                                    </div>
+                                    <div class="form-control">
+                                        <label class="checkbox-label" for="{{ prefix }}-tts-front-matter-checkbox">
+                                            <input type="checkbox" id="{{ prefix }}-tts-front-matter-checkbox" checked>
+                                            <span>Skip cover, contents, index …</span>
+                                        </label>
+                                    </div>
+                                </details>
+{%- endmacro %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -98,6 +126,13 @@
                                     </label>
                                 </div>
                                 <button type="button" id="start-transcription-btn" class="main-action-button">Start Transcription</button>
+                                {% if url_import_enabled %}
+                                <div class="form-control url-import">
+                                    <label for="main-url-input">Or a YouTube or podcast link</label>
+                                    <input type="url" id="main-url-input" class="text-input" maxlength="2048" placeholder="https://…" autocomplete="off">
+                                </div>
+                                <button type="button" id="start-url-transcription-btn" class="main-action-button">Transcribe Link</button>
+                                {% endif %}
                             </fieldset>
 
                             <fieldset class="action-fieldset">
@@ -106,6 +141,7 @@
                                     <label for="main-tts-model-select">Voice Model</label>
                                     <select name="model_name" id="main-tts-model-select" required></select>
                                 </div>
+                                {{- tts_options("main") }}
                                 <button type="button" id="start-tts-btn" class="main-action-button">Start Synthesis</button>
                             </fieldset>
                         </div>
@@ -236,6 +272,9 @@
                 <div class="form-control" style="text-align: left; margin-bottom: 1rem;">
                     <label for="dialog-tts-model-select">Voice Model</label>
                     <select id="dialog-tts-model-select" required></select>
+                </div>
+                <div class="dialog-tts-options">
+                {{- tts_options("dialog") }}
                 </div>
                 <div class="dialog-actions">
                     <button id="dialog-start-tts">Start Synthesis</button>

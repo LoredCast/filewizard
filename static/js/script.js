@@ -58,6 +58,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const startOcrBtn = document.getElementById('start-ocr-btn');
     const startTranscriptionBtn = document.getElementById('start-transcription-btn');
     const startTtsBtn = document.getElementById('start-tts-btn');
+    // Only on the page when transcribing links is enabled.
+    const urlInput = document.getElementById('main-url-input');
+    const startUrlTranscriptionBtn = document.getElementById('start-url-transcription-btn');
 
     const downloadSelectedBtn = document.getElementById('download-selected-btn');
     const deleteSelectedBtn = document.getElementById('delete-selected-btn');
@@ -387,7 +390,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function jobSignature(job) {
-        return [job.status, job.progress, job.updated_at, job.error_message, job.output_filesize, job.processed_filepath, job.result_preview].join('|');
+        return [job.status, job.progress, job.updated_at, job.error_message, job.output_filesize, job.processed_filepath, job.result_preview, job.original_filename].join('|');
     }
 
     function taskTypeLabel(job) {
@@ -496,6 +499,12 @@ document.addEventListener('DOMContentLoaded', () => {
         return row.querySelector(`td[data-label="${label}"] .cell-value`);
     }
 
+    // Shortened for the table; escape the result, not the input, so entities are never cut in half.
+    function truncatedFilename(job) {
+        const name = job.original_filename || 'No filename';
+        return name.length > 25 ? name.substring(0, 25) + '...' : name;
+    }
+
     function createJobRows(job, append = false) {
         const row = document.createElement('tr');
         row.id = `job-${job.id}`;
@@ -505,14 +514,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (job.task_type === 'unzip') row.classList.add('parent-job');
 
-        // Truncate filename for mobile view (truncate first, then escape, so entities are never cut in half)
-        const rawFilename = job.original_filename || 'No filename';
-        const escapedFilename = escapeHtml(rawFilename);
-        const truncatedFilename = escapeHtml(rawFilename.length > 25 ? rawFilename.substring(0, 25) + '...' : rawFilename);
+        const escapedFilename = escapeHtml(job.original_filename || 'No filename');
         const expanderHtml = job.task_type === 'unzip' ? '<span class="expander-arrow"></span>' : '';
         row.innerHTML = `
             <td data-label="Select"><span class="cell-value">${checkboxHtml(job)}</span></td>
-            <td data-label="File"><span class="cell-value" title="${escapedFilename}">${expanderHtml}<span class="file-cell-content">${truncatedFilename}</span><button class="details-button" style="display: none;" title="Show details">i</button></span></td>
+            <td data-label="File"><span class="cell-value" title="${escapedFilename}">${expanderHtml}<span class="file-cell-content">${escapeHtml(truncatedFilename(job))}</span><button class="details-button" style="display: none;" title="Show details">i</button></span></td>
             <td data-label="File Size"><span class="cell-value">${escapeHtml(formatJobFileSize(job))}</span></td>
             <td data-label="Task"><span class="cell-value">${escapeHtml(taskTypeLabel(job))}</span></td>
             <td data-label="Submitted"><span class="cell-value">${escapeHtml(formatJobDate(job))}</span></td>
@@ -553,6 +559,14 @@ document.addEventListener('DOMContentLoaded', () => {
             selectCell.innerHTML = newCheckbox;
             const checkbox = selectCell.querySelector('.job-checkbox');
             if (checkbox && wasChecked) checkbox.checked = true;
+        }
+        if (job.original_filename !== previous.original_filename) {
+            // A link is replaced by the title of the recording once it is downloaded.
+            const fileCell = cellValue(row, 'File');
+            if (fileCell) {
+                fileCell.title = job.original_filename || '';
+                fileCell.querySelector('.file-cell-content').textContent = truncatedFilename(job);
+            }
         }
         const sizeCell = cellValue(row, 'File Size');
         if (sizeCell) sizeCell.textContent = formatJobFileSize(job);
@@ -811,6 +825,43 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // Output format and skip options; the main form and the drop dialog have the same fields.
+    function ttsOptions(prefix) {
+        return {
+            tts_format: document.getElementById(`${prefix}-tts-format-select`).value,
+            skip_characters: document.getElementById(`${prefix}-tts-skip-characters`).value,
+            skip_chapters: document.getElementById(`${prefix}-tts-skip-chapters`).value,
+            skip_front_matter: document.getElementById(`${prefix}-tts-front-matter-checkbox`).checked,
+        };
+    }
+
+    async function handleUrlTranscription() {
+        const url = urlInput.value.trim();
+        if (!url) return alert('Please enter a link first.');
+        startUrlTranscriptionBtn.disabled = true;
+        try {
+            const response = await authFetch('/api/v1/transcribe-url', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    url,
+                    model_size: transcriptionChoices.getValue(true),
+                    language: whisperLanguageChoices ? whisperLanguageChoices.getValue(true) : (mainWhisperLanguageSelect ? mainWhisperLanguageSelect.value : ''),
+                    generate_timestamps: document.getElementById('main-timestamps-checkbox').checked,
+                }),
+            });
+            if (!response.ok) throw new Error(await errorDetail(response, 'The link could not be submitted.'));
+            renderJobRow(await response.json());
+            urlInput.value = '';
+            handleSelectionChange();
+            requestPoll();
+        } catch (error) {
+            console.error('Error submitting link:', error);
+            if (error.message !== 'Session expired') alert(error.message);
+        } finally {
+            startUrlTranscriptionBtn.disabled = false;
+        }
+    }
+
     function taskOptionsFromMainForm(taskType) {
         const options = {};
         if (taskType === 'conversion') {
@@ -831,6 +882,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!selectedModel) return alert('Please select a voice model.');
             options.model_name = selectedModel;
             savePrefs({ ttsVoice: selectedModel });
+            Object.assign(options, ttsOptions('main'));
         } else if (taskType === 'ocr') {
             options.ocr_language = selectedOcrLanguage();
             savePrefs({ ocrLanguages: options.ocr_language ? options.ocr_language.split('+') : [] });
@@ -985,6 +1037,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const selectedModel = dialogTtsChoices.getValue(true);
             if (!selectedModel) return alert('Please select a voice model.');
             options.model_name = selectedModel;
+            Object.assign(options, ttsOptions('dialog'));
         } else if (action === 'ocr') {
             options.ocr_language = selectedOcrLanguageFrom(dialogOcrLanguageChoices) || selectedOcrLanguage();
         }
@@ -1313,6 +1366,12 @@ document.addEventListener('DOMContentLoaded', () => {
         startOcrBtn.addEventListener('click', () => handleTaskRequest('ocr'));
         startTranscriptionBtn.addEventListener('click', () => handleTaskRequest('transcription'));
         startTtsBtn.addEventListener('click', () => handleTaskRequest('tts'));
+        if (startUrlTranscriptionBtn) {
+            startUrlTranscriptionBtn.addEventListener('click', handleUrlTranscription);
+            urlInput.addEventListener('keydown', e => {
+                if (e.key === 'Enter') { e.preventDefault(); handleUrlTranscription(); }
+            });
+        }
         mainFileInput.addEventListener('change', () => updateFileName(mainFileInput, mainFileName));
         downloadSelectedBtn.addEventListener('click', handleBatchDownload);
         deleteSelectedBtn.addEventListener('click', handleBatchDelete);

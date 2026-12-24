@@ -121,7 +121,19 @@ class FinalizeUploadPayload(BaseModel):
     output_format: str = ""
     generate_timestamps: bool = False
     ocr_language: str = ""  # e.g. "eng" or "eng+spa"; defaults to ocr_settings.ocrmypdf.language
+    tts_format: str = "wav"  # wav, mp3 or m4b (audiobook with chapters)
+    skip_characters: Optional[str] = None  # characters not to read aloud; None = tts_settings.skip_characters
+    skip_chapters: str = ""  # numbers, ranges and parts of titles: "1-3, 7, Appendix"
+    skip_front_matter: bool = True  # leave out cover, table of contents, copyright page, index, ...
     callback_url: Optional[str] = None  # For API chunked uploads
+
+
+class TranscribeUrlPayload(BaseModel):
+    url: str
+    model_size: str = ""
+    language: str = ""  # Optional ISO 639 code for Whisper (blank/'auto' = auto-detect)
+    generate_timestamps: bool = False
+    callback_url: Optional[str] = None
 
 
 class JobSelection(BaseModel):

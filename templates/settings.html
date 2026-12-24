@@ -96,6 +96,15 @@
                             {% endfor %}
                         </select>
                     </div>
+                    <div class="form-control checkbox-group">
+                        <input type="checkbox" id="url-import-enabled" name="url_import_settings.enabled" {% if config.url_import_settings.get('enabled', True) %}checked{% endif %}>
+                        <label for="url-import-enabled">Transcribe links (YouTube, podcasts, media files)</label>
+                    </div>
+                    <div class="form-control">
+                        <label for="url-import-max-duration">Longest recording from a link (minutes)</label>
+                        <p class="field-description">0 = no limit. The upload size limit applies to downloads, too.</p>
+                        <input type="number" min="0" id="url-import-max-duration" name="url_import_settings.max_duration_minutes" value="{{ config.url_import_settings.get('max_duration_minutes', 360) }}" class="form-input">
+                    </div>
                 </fieldset>
 
                 <fieldset class="settings-group">
@@ -164,7 +173,13 @@
                 </fieldset>
 
                 <fieldset class="settings-group">
-                    <legend><h2>TTS (Piper)</h2></legend>
+                    <legend><h2>Text-to-Speech</h2></legend>
+                    <div class="form-control">
+                        <label for="tts-skip-characters">Characters not to read aloud</label>
+                        <p class="field-description">Default for new jobs; it can be changed for every job.</p>
+                        <input type="text" maxlength="100" id="tts-skip-characters" name="tts_settings.skip_characters" value="{{ config.tts_settings.get('skip_characters') or '' }}" class="form-input">
+                    </div>
+                    <p class="field-description">The options below apply to Piper. Phonon models and the Qwen3-TTS server are set in <code>config/settings.yml</code>.</p>
                     <div class="form-control checkbox-group">
                         <input type="checkbox" id="tts-piper-cuda" name="tts_settings.piper.use_cuda" {% if config.tts_settings.piper.get('use_cuda') %}checked{% endif %}>
                         <label for="tts-piper-cuda">Use CUDA (GPU)</label>

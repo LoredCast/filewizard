@@ -16,6 +16,21 @@ This version includes a security fix; upgrading is recommended for everyone, and
 - **Pandoc → PDF** needs Landlock: Linux 5.13 or newer with Landlock switched on, and a Docker release from September 2022 or later. Elsewhere it is refused with an explanation; LibreOffice and Calibre still make PDFs. `ALLOW_UNSANDBOXED_TEX=true` brings it back if you trust everyone who can upload.
 - If you customised the Pandoc command, give files it uses (such as `--reference-doc=/app/config/reference.docx`) as absolute paths.
 
+### Text-to-speech
+
+- **Audiobooks:** besides WAV, speech can be saved as MP3 or as an M4B audiobook, with chapter marks, title, author and cover.
+- **EPUB and Markdown:** chapters follow the table of contents of an EPUB or the headings of a Markdown file. Footnotes, page numbers, scripts and code blocks are not read aloud, and formatting characters no longer end up in the speech. PDF files work with every engine, too. In ZIP batches, files without text are skipped.
+- **Skipping:** choose characters that are not read, and chapters by number, range or title (`1-3, 7, Appendix`). Cover, table of contents, copyright page and index are skipped by default.
+- **New engines:** [Phonon](https://github.com/gradium-ai/xn-ptts), a small model that runs on the CPU (in all images), and Qwen3-TTS through a server you run yourself ([docs](docs/docker.md#qwen3-tts)).
+- Long texts show their progress and can be cancelled while they are being spoken.
+- Fixed: the Piper settings (length scale, noise scale, noise W) had no effect with current Piper versions.
+- Fixed: the Kokoro language was ignored. An existing `config/settings.yml` keeps its old command; add `--lang {lang}` to `tts_settings.kokoro.command_template` there.
+- API: `/api/v1/process` accepts `.md`, `.markdown`, `.epub` and `.pdf` for text-to-speech, and the fields `tts_format`, `skip_characters`, `skip_chapters` and `skip_front_matter`.
+
+### Transcription
+
+- **Links:** transcribe YouTube videos, podcast episodes or feeds (newest episode) and media files from a link, in the browser or with `POST /api/v1/transcribe-url`. Downloads can only reach public addresses, follow the upload size limit, and can be limited in length or turned off (`url_import_settings`). They connect directly, not through an `HTTPS_PROXY`.
+
 ### New Features
 - **Scoped revocable API keys:** signed-in users can create and revoke personal `fw_...` API keys on `/settings` for headless automation (n8n, curl, scripts) without managing short-lived OIDC access tokens. Keys are stored as SHA-256 hashes only, work via `Authorization: Bearer fw_...` or `X-API-Key: fw_...`, respect `allowed_users` / `allowed_domains` immediately, and require an interactive browser session to manage.
 - **Test OIDC Connection:** administrators can test an OIDC discovery metadata URL directly from `/settings` before saving, verifying required endpoints, `userinfo`/`end_session` availability, and PKCE `S256` support.
@@ -31,6 +46,10 @@ This version includes a security fix; upgrading is recommended for everyone, and
 ### Code Organization & Maintenance
 - **Modularized backend:** extracted database models/CRUD (`filewizard/db.py`), webhook delivery (`filewizard/webhooks.py`), and auth/jobs/settings/API-key routers (`filewizard/routes/`) out of `main.py` while keeping `gunicorn main:app`, `huey_consumer main.huey`, and full TeX Live / XeLaTeX support intact.
 - **Expanded test coverage:** added unit and integration tests for database WAL/serialization, webhook validation/delivery, disk/rate-limit guards, API keys, OIDC discovery testing, Whisper language validation, and job history pagination/filtering.
+
+### Dependencies
+
+- New: `ptts` (Phonon), `yt-dlp` with `deno` (the JavaScript runtime YouTube needs), `markdown-it-py`. The images grow by about 150 MB (uncompressed).
 
 ## 0.5.4
 

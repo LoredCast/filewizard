@@ -26,7 +26,8 @@ EDITABLE_SETTINGS = {
         "oidc_pkce", "admin_users", "allowed_users", "allowed_domains",
     ),
     "webhook_settings": _leaves("enabled", "allow_chunked_api_uploads", "allowed_callback_urls", "callback_bearer_token"),
-    "tts_settings": {"piper": {"use_cuda": None, "synthesis_config": _leaves("length_scale", "noise_scale", "noise_w")}},
+    "url_import_settings": _leaves("enabled", "max_duration_minutes"),
+    "tts_settings": {"skip_characters": None, "piper": {"use_cuda": None, "synthesis_config": _leaves("length_scale", "noise_scale", "noise_w")}},
 }
 EDITABLE_TOOL_KEYS = {"name", "command_template", "supported_input", "formats", "timeout"}
 POSITIVE_NUMBER_SETTINGS = (
@@ -143,6 +144,24 @@ def validate_settings_payload(
             valid = False
         if not valid:
             errors.append("'app_settings.retention_days' must be 0 (keep forever) or a positive number.")
+
+    url_section = payload.get("url_import_settings")
+    if isinstance(url_section, dict):
+        if "enabled" in url_section and not isinstance(url_section["enabled"], bool):
+            errors.append("'url_import_settings.enabled' must be true or false.")
+        if "max_duration_minutes" in url_section:
+            try:
+                valid = 0 <= float(url_section["max_duration_minutes"]) <= 100_000
+            except (TypeError, ValueError):
+                valid = False
+            if not valid:
+                errors.append("'url_import_settings.max_duration_minutes' must be 0 (no limit) or a positive number.")
+
+    tts_section = payload.get("tts_settings")
+    if isinstance(tts_section, dict) and "skip_characters" in tts_section:
+        value = tts_section["skip_characters"]
+        if not isinstance(value, str) or len(value) > 100:
+            errors.append("'tts_settings.skip_characters' must be a text of at most 100 characters.")
 
     auth_section = payload.get("auth_settings")
     if isinstance(auth_section, dict) and "oidc_pkce" in auth_section:

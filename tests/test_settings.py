@@ -88,3 +88,14 @@ def test_repo_default_settings_and_unraid_templates_are_valid():
     for xml_path in (REPO_ROOT / "unraid").glob("*.xml"):
         root = ET.fromstring(xml_path.read_text(encoding="utf8"))
         assert root.tag == "Container"
+
+
+def test_audio_settings_are_validated():
+    def errors(payload):
+        return validate_settings_payload(payload, current_tools={}, allow_command_edits=False,
+                                         ocr_language_validator=lambda lang, _cfg: lang, command_validator=lambda tmpl, _m: [tmpl])
+
+    assert errors({"url_import_settings": {"enabled": False, "max_duration_minutes": 0}, "tts_settings": {"skip_characters": ""}}) == []
+    assert len(errors({"url_import_settings": {"enabled": "no", "max_duration_minutes": -1}, "tts_settings": {"skip_characters": None}})) == 3
+    # Where text and requests are sent can only be changed in settings.yml.
+    assert errors({"tts_settings": {"qwen3": {"base_url": "http://x"}}, "url_import_settings": {"timeout": 1}})
