@@ -31,7 +31,7 @@ def secret(tmp_path):
 
 def convert(tmp_path, name, text, ext, extra=()):
     """Runs the default pandoc command the way the conversion task does; returns the output file and stderr."""
-    work = tmp_path / ".tmp-job"
+    work = tmp_path / "tmp-job"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     source, output = tmp_path / name, work / f"out.{ext}"
@@ -196,7 +196,22 @@ def test_conversion_task(tmp_path, app, run_job, secret, ext):
     status, error, output = run_job(app.run_conversion_task, source, ext, "pandoc", ext, default_tools(), {}, "")
     assert status == "completed", error
     assert b"Hello" in content_of(output) and SECRET.encode() not in content_of(output)
-    assert not list(app.PATHS.PROCESSED_DIR.glob(".tmp-*"))
+    assert not list(app.PATHS.PROCESSED_DIR.glob("*tmp-*"))
+
+
+@needs_tex
+def test_pdf_without_landlock_when_allowed(tmp_path, app, run_job, secret, monkeypatch):
+    monkeypatch.setattr(sandbox, "landlock_abi", lambda: 0)
+    source = tmp_path / "doc.md"
+    source.write_text("# Title\n\nHello, $x^2$.\n")
+    status, error, _output = run_job(app.run_conversion_task, source, "pdf", "pandoc", "pdf", default_tools(), {}, "")
+    assert status == "failed" and "Landlock" in error
+
+    monkeypatch.setenv("ALLOW_UNSANDBOXED_TEX", "true")
+    source.write_text("# Title\n\nHello, $x^2$.\n")
+    status, error, output = run_job(app.run_conversion_task, source, "pdf", "pandoc", "pdf", default_tools(), {}, "")
+    assert status == "completed", error
+    assert b"Hello" in content_of(output)
 
 
 def red_png(size=40):

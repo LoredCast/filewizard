@@ -143,7 +143,7 @@ from filewizard.pdf_tools import (
     resolve_pdf_options,
     write_pdfs,
 )
-from filewizard.sandbox import is_pandoc, pandoc_binary, sandbox_pandoc
+from filewizard.sandbox import is_pandoc, landlock_abi, pandoc_binary, sandbox_pandoc
 from filewizard.security import (
     CSP_EXEMPT_PATHS,
     MAX_UPLOAD_CHUNKS,
@@ -2225,7 +2225,8 @@ def run_conversion_task(job_id: str,
         # Prepare atomic temp output on same FS
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temp_output_file = output_path.with_name(f"{output_path.stem}.tmp-{uuid.uuid4().hex}{output_path.suffix}")
-        job_output_dir = PATHS.PROCESSED_DIR / f".tmp-{job_id}"
+        # Not a hidden directory: without Landlock, TeX runs with openin_any=p and reads nothing below one.
+        job_output_dir = PATHS.PROCESSED_DIR / f"tmp-{job_id}"
         shutil.rmtree(job_output_dir, ignore_errors=True)
         job_output_dir.mkdir(parents=True)
 
@@ -3133,7 +3134,7 @@ def cleanup_stale_uploads():
     db = SessionLocal()
     try:
         candidates = ([p for p in PATHS.CHUNK_TMP_DIR.iterdir()] + list(PATHS.UPLOADS_DIR.glob("unzipped_*"))
-                      + list(PATHS.PROCESSED_DIR.glob(".tmp-*")))
+                      + list(PATHS.PROCESSED_DIR.glob(".tmp-*")) + list(PATHS.PROCESSED_DIR.glob("tmp-*")))
         for entry in candidates:
             try:
                 if not entry.is_dir() or entry.is_symlink() or entry.stat().st_mtime >= cutoff:
@@ -3280,6 +3281,10 @@ async def lifespan(app: FastAPI):
         logger.warning("piper-tts is not installed. Piper TTS features will be disabled. Install with: pip install piper-tts")
     if not shutil.which("kokoro-tts"):
         logger.warning("kokoro-tts command not found in PATH. Kokoro TTS features will be disabled.")
+
+    if not landlock_abi():
+        logger.warning("Landlock is not available, so Pandoc can't make PDFs%s. See 'Pandoc to PDF' in docs/docker.md.",
+                       " in a sandbox (ALLOW_UNSANDBOXED_TEX is set)" if _env_flag("ALLOW_UNSANDBOXED_TEX") else "")
 
     ENV = os.environ.get('ENV', 'dev').lower()
     ALLOW_LOCAL_ONLY = os.environ.get('ALLOW_LOCAL_ONLY', 'false').lower() == 'true'

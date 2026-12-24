@@ -45,7 +45,7 @@ Built-in protections:
 | `ALLOWED_HOSTS` | – | Comma-separated host names the app answers to (protects `LOCAL_ONLY` instances against DNS rebinding). Include every name/IP you use, e.g. `localhost,127.0.0.1,nas.lan`. |
 | `FRAME_ANCESTORS` | `'self'` | Who may embed the UI in a frame, e.g. `'self' https://dashboard.example.com`. |
 | `ALLOW_COMMAND_EDITS` | `false` | Allow editing/adding conversion command templates on the settings page. |
-| `ALLOW_UNSANDBOXED_TEX` | `false` | Allow Pandoc → PDF on hosts without Landlock (Linux older than 5.13, or switched off). Uploaded documents can then read the server's files; only for instances where you trust everyone who can upload. |
+| `ALLOW_UNSANDBOXED_TEX` | `false` | Allow Pandoc → PDF on hosts without Landlock (see [docs/docker.md](docs/docker.md#pandoc-to-pdf)). Uploaded documents can then read the server's files; only for instances where you trust everyone who can upload. |
 | `CHILD_CPU_LIMIT_SECONDS` / `CHILD_MEMORY_LIMIT_MB` | `6000` / `4096` | Resource limits for converter processes (`0` disables the memory limit). |
 | `MIN_FREE_DISK_MB` | `512` | Reject uploads with HTTP `507` when free disk space drops below this threshold (`0` disables). |
 | `RATE_LIMIT_AUTH_PER_MIN` / `RATE_LIMIT_API_PER_MIN` | `30` / `120` | Per-IP sliding-window request limits per minute for auth routes and API endpoints (`0` disables). |

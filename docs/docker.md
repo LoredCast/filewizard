@@ -55,6 +55,20 @@ If the server wants an API key, pass it as the environment variable `QWEN3_TTS_A
 
 Templates are in [`unraid/`](../unraid): `filewizard.xml` and `filewizard-cuda.xml` (needs the Nvidia Driver plugin).
 
+## Pandoc to PDF
+
+Pandoc makes PDFs with TeX, and TeX documents can read files. File Wizard therefore runs both in a sandbox that needs Landlock, a feature of the Linux kernel (5.13 or newer; Docker from September 2022 or later). Without it, Pandoc → PDF is refused; all other conversions work.
+
+To see whether it is available, run this on the Docker host or in the container:
+
+```sh
+python3 -c "import ctypes, os; r = ctypes.CDLL(None, use_errno=True).syscall(444, None, 0, 1); print('available' if r > 0 else os.strerror(ctypes.get_errno()))"
+```
+
+- *Operation not supported*: the kernel has Landlock, but it is switched off. Add `landlock` to the kernel's list of security modules: take the output of `cat /sys/kernel/security/lsm` and boot with the parameter `lsm=landlock,<that list>`. LXC containers use the kernel of their host, so this has to be done on the Proxmox server itself.
+- *Function not implemented* or *Operation not permitted*: the kernel or Docker is too old.
+- If everyone who can upload is trusted, set `ALLOW_UNSANDBOXED_TEX=true` instead. Documents can then read the server's files, including its settings and other users' uploads.
+
 ## Upgrading from 0.4
 
 Your existing `docker-compose.yml`, `settings.yml` and mounted folders keep working; `docker compose pull && docker compose up -d` is enough. Things to know:

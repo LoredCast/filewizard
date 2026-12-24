@@ -30,9 +30,10 @@ SYSTEM_READ_PATHS = (
 SYSTEM_WRITE_PATHS = ("/dev/null",)
 
 TEX_REFUSED = (
-    "PDF output through TeX is turned off: this system lacks Landlock (Linux 5.13 or newer), which keeps documents "
-    "from reading the server's files. Use LibreOffice or Calibre for PDFs, or set ALLOW_UNSANDBOXED_TEX=true if "
-    "you trust everyone who can upload."
+    "Pandoc can't make PDFs on this server: Landlock, which keeps documents from reading the server's files, is "
+    "not available (it needs Linux 5.13 or newer and can be switched off at boot). Convert to PDF with LibreOffice "
+    "or Calibre instead. The administrator can enable Landlock, or set ALLOW_UNSANDBOXED_TEX=true if everyone who "
+    "can upload is trusted."
 )
 
 # --- Landlock (linux/landlock.h); the system call numbers are the same on all architectures ---
@@ -128,7 +129,7 @@ def _environment(work_dir: Path) -> Dict[str, str]:
         HTTP_PROXY="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9",
     )
     if not landlock_abi():
-        env["openin_any"] = "p"  # stops \input of outside files at least, but not the PDF driver
+        env["openin_any"] = "p"  # some protection with the images' TeX: no \input of outside files; not enough on its own
     return env
 
 

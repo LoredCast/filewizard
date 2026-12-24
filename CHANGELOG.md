@@ -14,7 +14,7 @@ This version includes a security fix; upgrading is recommended for everyone, and
 ### Changes to be aware of
 
 - Pandoc no longer downloads images that a document links to; they are left out or stay links.
-- **Pandoc → PDF** needs Landlock: Linux 5.13 or newer with Landlock switched on, and a Docker release from September 2022 or later. Elsewhere it is refused with an explanation; LibreOffice and Calibre still make PDFs. `ALLOW_UNSANDBOXED_TEX=true` brings it back if you trust everyone who can upload.
+- **Pandoc → PDF** needs Landlock: Linux 5.13 or newer with Landlock switched on, and a Docker release from September 2022 or later. Elsewhere it is refused with an explanation; LibreOffice and Calibre still make PDFs. Some hosts have it switched off, for example a Proxmox server running Docker in an LXC container: **check this before updating if you use Pandoc for PDFs** ([docs](docs/docker.md#pandoc-to-pdf)). `ALLOW_UNSANDBOXED_TEX=true` brings it back without Landlock if you trust everyone who can upload.
 - If you customised the Pandoc command, give files it uses (such as `--reference-doc=/app/config/reference.docx`) as absolute paths.
 
 ### Pipelines, PDF tools and previews
