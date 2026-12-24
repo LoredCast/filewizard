@@ -148,10 +148,13 @@ case "${mode}" in
         archive="/var/cache/calibre/calibre-${CALIBRE_VERSION}-${calibre_arch}.txz"
         calibre_url="https://github.com/kovidgoyal/calibre/releases/download/v${CALIBRE_VERSION}/calibre-${CALIBRE_VERSION}-${calibre_arch}.txz"
 
-        python3 - "${calibre_url}" "${archive}" "${calibre_sha256}" <<'PY'
+        # GitHub keeps the files of recent releases only; Calibre's own server has all of them.
+        calibre_mirror="https://download.calibre-ebook.com/${CALIBRE_VERSION}/calibre-${CALIBRE_VERSION}-${calibre_arch}.txz"
+
+        python3 - "${archive}" "${calibre_sha256}" "${calibre_url}" "${calibre_mirror}" <<'PY'
 import hashlib, http.client, os, ssl, sys, time, urllib.error, urllib.request
 
-url, dest, expected_sha = sys.argv[1:4]
+dest, expected_sha, *urls = sys.argv[1:]
 cafile = "/run/secrets/build_ca" if os.path.exists("/run/secrets/build_ca") else None
 context = ssl.create_default_context(cafile=cafile)
 
@@ -166,7 +169,8 @@ if os.path.exists(dest) and sha256_file(dest) == expected_sha:
     print(f"Using cached {dest}", file=sys.stderr)
     sys.exit(0)
 
-for attempt in range(1, 6):
+for attempt in range(1, 7):
+    url = urls[(attempt - 1) % len(urls)]
     try:
         offset = os.path.getsize(dest) if os.path.exists(dest) else 0
         headers = {"Range": f"bytes={offset}-"} if offset else {}
@@ -192,11 +196,11 @@ for attempt in range(1, 6):
                 sys.exit(0)
             if os.path.exists(dest):
                 os.unlink(dest)
-        print(f"Calibre download attempt {attempt} failed: {exc}", file=sys.stderr)
-    if attempt < 5:
+        print(f"Calibre download attempt {attempt} from {url} failed: {exc}", file=sys.stderr)
+    if attempt < 6:
         time.sleep(min(2 ** attempt, 20))
 
-sys.exit("Failed to download Calibre after 5 attempts")
+sys.exit("Failed to download Calibre after 6 attempts")
 PY
         if ! echo "${calibre_sha256}  ${archive}" | sha256sum -c -; then
             echo "Calibre ${CALIBRE_VERSION} (${calibre_arch}) does not match the checksum in docker/versions.env" >&2
