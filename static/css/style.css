@@ -474,15 +474,14 @@ input[type="file"] {
     flex: 1;
     margin-top: 0;
 }
-/* Next to a field of the same size and colour, the button has to look like one. */
+/* A little lighter than the field of the same size next to it. */
 .tool-row .main-action-button {
-    background-color: var(--text-color);
-    border-color: var(--text-color);
-    color: var(--bg-color);
+    background-color: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.2);
 }
 .tool-row .main-action-button:hover {
-    background-color: var(--primary-color);
-    border-color: var(--primary-color);
+    background-color: var(--primary-hover);
+    border-color: var(--primary-hover);
 }
 /* Fields and buttons on one line get one height. */
 .tool-row .choices,
