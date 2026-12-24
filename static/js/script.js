@@ -1141,6 +1141,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         ttsChoices = new Choices(mainTtsModelSelect, { searchEnabled: true, itemSelectText: 'Select', shouldSort: false, placeholder: true, placeholderValue: 'Select voice...' });
         loadTtsModels();
+        for (const prefix of ['main', 'dialog']) {
+            // The select keeps its value, so ttsOptions() reads it as before.
+            new Choices(document.getElementById(`${prefix}-tts-format-select`), { searchEnabled: false, shouldSort: false, itemSelectText: '' });
+        }
 
         if (mainOcrLanguageSelect) {
             ocrLanguageChoices = new Choices(mainOcrLanguageSelect, { removeItemButton: true, searchEnabled: true, itemSelectText: '', shouldSort: true, placeholder: true, placeholderValue: 'Server default' });

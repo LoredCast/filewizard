@@ -1,14 +1,14 @@
 {% macro tts_options(prefix) %}
-                                <div class="form-control">
-                                    <label for="{{ prefix }}-tts-format-select">Output</label>
-                                    <select id="{{ prefix }}-tts-format-select">
-                                        <option value="wav">WAV</option>
-                                        <option value="mp3">MP3</option>
-                                        <option value="m4b">Audiobook (M4B)</option>
-                                    </select>
-                                </div>
                                 <details class="more-options">
-                                    <summary>Skip text and chapters</summary>
+                                    <summary>Output format and skipping</summary>
+                                    <div class="form-control">
+                                        <label for="{{ prefix }}-tts-format-select">Output</label>
+                                        <select id="{{ prefix }}-tts-format-select">
+                                            <option value="wav">WAV</option>
+                                            <option value="mp3">MP3</option>
+                                            <option value="m4b">Audiobook (M4B)</option>
+                                        </select>
+                                    </div>
                                     <div class="form-control">
                                         <label for="{{ prefix }}-tts-skip-characters">Characters not to read</label>
                                         <input type="text" id="{{ prefix }}-tts-skip-characters" class="text-input" maxlength="100" value="{{ skip_characters }}" autocomplete="off" spellcheck="false">
@@ -103,21 +103,23 @@
 
                             <fieldset class="action-fieldset">
                                 <legend><h2>Transcribe A/V</h2></legend>
-                                <div class="form-control">
-                                    <label for="main-model-size-select">Model Size</label>
-                                    <select name="model_size" id="main-model-size-select">
-                                        {% for model in whisper_models %}
-                                        <option value="{{ model }}">{{ model }}</option>
-                                        {% endfor %}
-                                    </select>
-                                </div>
-                                <div class="form-control">
-                                    <label for="main-whisper-language-select">Language</label>
-                                    <select name="language" id="main-whisper-language-select">
-                                        {% for code, label in whisper_languages %}
-                                        <option value="{{ code }}">{{ label }}</option>
-                                        {% endfor %}
-                                    </select>
+                                <div class="field-row">
+                                    <div class="form-control">
+                                        <label for="main-model-size-select">Model</label>
+                                        <select name="model_size" id="main-model-size-select">
+                                            {% for model in whisper_models %}
+                                            <option value="{{ model }}">{{ model }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </div>
+                                    <div class="form-control">
+                                        <label for="main-whisper-language-select">Language</label>
+                                        <select name="language" id="main-whisper-language-select">
+                                            {% for code, label in whisper_languages %}
+                                            <option value="{{ code }}">{{ label }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </div>
                                 </div>
                                 <div class="form-control">
                                     <label class="checkbox-label" for="main-timestamps-checkbox">
@@ -125,14 +127,16 @@
                                         <span>Generate Timestamps</span>
                                     </label>
                                 </div>
-                                <button type="button" id="start-transcription-btn" class="main-action-button">Start Transcription</button>
                                 {% if url_import_enabled %}
-                                <div class="form-control url-import">
-                                    <label for="main-url-input">Or a YouTube or podcast link</label>
-                                    <input type="url" id="main-url-input" class="text-input" maxlength="2048" placeholder="https://…" autocomplete="off">
-                                </div>
-                                <button type="button" id="start-url-transcription-btn" class="main-action-button">Transcribe Link</button>
+                                <details class="more-options">
+                                    <summary>Use a YouTube or podcast link</summary>
+                                    <div class="form-control">
+                                        <input type="url" id="main-url-input" class="text-input" maxlength="2048" placeholder="https://…" autocomplete="off" aria-label="YouTube or podcast link">
+                                    </div>
+                                    <button type="button" id="start-url-transcription-btn" class="main-action-button">Transcribe Link</button>
+                                </details>
                                 {% endif %}
+                                <button type="button" id="start-transcription-btn" class="main-action-button">Start Transcription</button>
                             </fieldset>
 
                             <fieldset class="action-fieldset">

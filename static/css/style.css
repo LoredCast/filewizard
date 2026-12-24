@@ -352,18 +352,43 @@ input[type="file"] {
     box-shadow: 0 0 0 2px rgba(0, 180, 255, 0.2);
 }
 
-.url-import {
-    margin-top: 1.25rem;
-    padding-top: 1.25rem;
-    border-top: 1px solid var(--border-color);
+/* Two short dropdowns next to each other; their lists may be wider than the fields. */
+.field-row {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    column-gap: 0.6rem;
 }
 
-.url-import + .main-action-button {
-    margin-top: 0;
+/* Four narrow cards next to each other: no room for two fields in one. */
+@media (min-width: 993px) and (max-width: 1250px) {
+    .field-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.field-row .choices__list--single .choices__item {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: top;
+}
+
+.field-row .choices__list--dropdown {
+    min-width: 11rem;
+}
+
+.field-row .form-control:last-child .choices__list--dropdown {
+    left: auto;
+    right: 0;
 }
 
 .more-options {
     margin-bottom: 1rem;
+}
+
+/* box-sizing is inherited, but not through the content box of <details>. */
+.more-options > * {
+    box-sizing: border-box;
 }
 
 .more-options summary {
@@ -857,6 +882,12 @@ input[type="file"] {
     color: var(--text-color);
     background-color: #000000;
     font-size: 0.95rem;
+}
+
+/* This one sits inside the field itself. */
+.choices[data-type*="select-multiple"] .choices__inner .choices__input {
+    background-color: transparent;
+    margin-bottom: 0;
 }
 
 .choices[data-type*="select-one"] .choices__input {
