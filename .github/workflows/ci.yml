@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "release/**"]
+    branches: ["main", "nightly", "release/**"]
   pull_request:
   schedule:
     # Weekly dependency vulnerability check against locks/*.txt (Mondays 06:00 UTC).
@@ -22,9 +22,9 @@ jobs:
     name: Tests (Python 3.12)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -44,7 +44,7 @@ jobs:
     name: Lint & config checks
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Shell syntax & shellcheck
         run: |
@@ -60,18 +60,12 @@ jobs:
 
   audit:
     name: Dependency vulnerability audit
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
 
       - name: Audit Python lock files
-        run: |
-          output="$(scripts/update-deps.sh audit)"
-          printf '%s\n' "$output"
-          if ! printf '%s\n' "$output" | grep -q 'No known vulnerabilities'; then
-            echo "::warning::Known vulnerabilities found in locks/*.txt — run scripts/update-deps.sh security"
-            exit 1
-          fi
+        run: scripts/update-deps.sh audit

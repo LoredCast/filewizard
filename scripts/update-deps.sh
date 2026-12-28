@@ -72,7 +72,7 @@ audit() {
         [ -s "${work}/audit-${lock}.json" ] || { cat "${work}/audit-${lock}.log" >&2; die "pip-audit failed for locks/${lock}.txt"; }
     done
     python3 - "${work}" "${out}" ${LOCKS} <<'PY'
-import json, sys
+import json, os, sys
 work, out, locks = sys.argv[1], sys.argv[2], sys.argv[3:]
 def key(version):
     return [int(p) if p.isdigit() else -1 for p in version.replace("-", ".").split(".")]
@@ -89,9 +89,14 @@ for lock in locks:
 if not found:
     print("No known vulnerabilities in locks/" + ", locks/".join(f"{l}.txt" for l in locks) + ".")
 else:
-    print(f"{'package':22} {'pinned':12} {'fixed in':12} {'advisories':>10}  locks")
+    print(f"{'package':22} {'pinned':12} {'fixed in':12} {'locks':16} advisories")
     for name, e in sorted(found.items()):
-        print(f"{name:22} {e['version']:12} {e['fix'] or 'no fix yet':12} {len(e['ids']):10}  {' '.join(sorted(e['locks']))}")
+        locks_text = ' '.join(sorted(e['locks']))
+        ids = ', '.join(sorted(e['ids']))
+        fix = e['fix'] or 'no fix yet'
+        print(f"{name:22} {e['version']:12} {fix:12} {locks_text:16} {ids}")
+        if os.getenv("GITHUB_ACTIONS") == "true":
+            print(f"::error title=Dependency vulnerability::{name} {e['version']} ({locks_text}) — {ids} ({'fixed in ' + fix if e['fix'] else fix})")
 with open(out, "w") as f:
     for name, e in sorted(found.items()):
         f.write(f"{name} {e['fix']}\n")
