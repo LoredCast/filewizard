@@ -7,7 +7,7 @@
     --muted-text: #9aa4ad;
 
     /* Accent / interactive */
-    --primary-color: #ffffff;
+    --primary-color: #e5e5e5;
     --secondary-color: #2b2b2b;
     --primary-hover: #ffffff3d;
     --success-color: #17a56a;
@@ -15,7 +15,9 @@
     --cancel-color: #f39c12; /* Orange for cancelled */
 
     /* Borders / dividers */
-    --border-color: rgba(255, 255, 255, 0.1);
+    --border-color: #242424;
+    --focus-border: #3a3a3a;
+    --footer-height: calc(3rem + env(safe-area-inset-bottom));
     --divider-color: rgba(255, 255, 255, 0.06);
 
     --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -29,6 +31,16 @@
 /* Page */
 html {
     box-sizing: border-box;
+    scroll-padding-bottom: var(--footer-height);
+}
+input[type="number"] {
+    color-scheme: dark;
+}
+#app-container {
+    padding-bottom: var(--footer-height);
+}
+#app-container .container {
+    margin-bottom: 1rem;
 }
 *, *:before, *:after {
     box-sizing: inherit;
@@ -160,18 +172,37 @@ header p {
     gap: 1rem;
 }
 
-.connection-status {
-    position: relative;
-    color: var(--muted-text);
-    padding: 6px 10px;
-    border-radius: 4px;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+.status-bar {
+    position: fixed;
+    inset: auto 0 0;
+    height: var(--footer-height);
+    padding: 0 max(1.5rem, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(1.5rem, env(safe-area-inset-left));
+    background: #000;
+    border-top: 1px solid var(--border-color);
+    z-index: 20;
     display: flex;
     align-items: center;
-    gap: 8px;
+    justify-content: space-between;
+    gap: 0.75rem;
+    color: var(--muted-text);
     font-size: 0.7rem;
-    background: linear-gradient(0deg, rgb(0, 0, 0) 30%, rgba(0, 0, 0, 0) 100%);
-
+    font-variant-numeric: tabular-nums;
+}
+.connection-status, .format-counter, .user-info-container {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+}
+.connection-status {
+    order: -1;
+}
+.user-info-container {
+    min-width: 0;
+}
+.user-info {
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .status-dot {
@@ -182,11 +213,11 @@ header p {
 }
 
 .status-dot.connected {
-    background-color: #26c281; /* Success color */
+    background-color: var(--primary-color);
 }
 
 .status-dot.disconnected {
-    background-color: #bafaff; /* Error color */
+    background-color: var(--error-color);
 }
 
 .status-dot.idle {
@@ -197,33 +228,10 @@ header p {
     background-color: var(--error-color);
 }
 
-.header-actions div {
-    position: fixed;
-    left: 0;
-    bottom: 0em;
-    width: 100vw;
-    padding: 2em;
-    padding-top: 5em;
-    text-align: center;
-    z-index: 2;
-}
-
-.user-info-container {
-    z-index: 3;
-}
-
-/* The same size as the other texts at the bottom; its padding is in em, so this also puts it on their line. */
-.header-actions .user-info-container,
 .user-info-container .settings-link {
-    font-size: 0.7rem;
-}
-
-.user-info-container .settings-link {
+    font-size: inherit;
     border-left: 1px solid rgba(255, 255, 255, 0.25);
     padding-left: 0.75em;
-}
-.user-info {
-    color: var(--muted-text);
 }
 .settings-link {
     font-size: 0.9rem;
@@ -242,7 +250,12 @@ header p {
     margin-bottom: 2rem;
 }
 
+.upload-form fieldset:focus-within, .table-wrapper:focus-within {
+    border-color: var(--focus-border);
+}
+
 .upload-form fieldset {
+    min-width: 0;
     border: 1px solid var(--border-color);
     border-radius: 8px;
     padding: 1.5rem;
@@ -261,16 +274,21 @@ header p {
     font-size: 1.25rem;
 }
 
-/* File input */
-.file-input-wrapper {
+/* The transparent input covers the drop target. Chips sit above it. */
+.file-drop-zone {
     position: relative;
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    margin-top: 1rem;
+    border: 1px dashed var(--focus-border);
+    border-radius: 8px;
+    text-align: center;
+    color: var(--muted-text);
+    padding: 1.25rem 1rem;
+    font-size: 0.95rem;
 }
-
-input[type="file"] {
+.file-drop-zone:hover, .file-drop-zone:focus-within, .file-drop-zone.drag-over {
+    background: #0d0d0d;
+    border-color: var(--primary-color);
+}
+#main-file-input {
     opacity: 0;
     position: absolute;
     width: 100%;
@@ -278,31 +296,50 @@ input[type="file"] {
     cursor: pointer;
     inset: 0;
 }
-
-.file-input-label {
-    background-color: rgba(255,255,255,0.05);
-    color: var(--muted-text);
-    padding: 0.5rem 1rem;
+.file-input-label strong, .file-input-label i {
+    color: var(--primary-color);
+}
+.file-input-label i {
+    margin-right: 0.35rem;
+}
+#file-queue:not(:empty) {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 0.75rem;
+    gap: 0.5rem;
+    max-height: 9rem;
+    overflow: auto;
+}
+.file-chip {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    max-width: min(100%, 22rem);
+    padding: 0 0.7rem;
+    min-height: 2.25rem;
+    border: 1px solid var(--focus-border);
+    background: #111;
     border-radius: 5px;
+    color: var(--primary-color);
+    font: inherit;
+    font-size: 0.85rem;
     cursor: pointer;
-    transition: background-color 0.15s ease;
-    font-weight: 500;
-    border: 1px solid rgba(255,255,255,0.1);
-    white-space: nowrap;
 }
-.file-input-label:hover {
-    background-color: rgba(255,255,255,0.1);
+.file-chip:hover, .file-chip:focus-visible {
+    border-color: var(--primary-color);
 }
-
-.file-name {
-    font-size: 0.9rem;
-    font-style: italic;
-    color: var(--muted-text);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-    max-width: 15em;
+.file-chip > [aria-hidden] {
+    font-size: 1.15rem;
+}
+#file-warning:not(:empty) {
+    color: var(--error-color);
+    overflow-wrap: anywhere;
+    margin-top: 0.5rem;
+}
+.mobile-switch, .tool-tabs, .task-short {
+    display: none;
 }
 
 /* Form Controls (for dropdowns) */
@@ -341,7 +378,7 @@ input[type="file"] {
 .form-control select:focus {
     outline: none;
     border-color: var(--primary-color);
-    box-shadow: 0 0 0 2px rgba(0, 180, 255, 0.2);
+    box-shadow: 0 0 0 2px var(--focus-border);
 }
 
 .text-input {
@@ -359,7 +396,7 @@ input[type="file"] {
 .text-input:focus {
     outline: none;
     border-color: var(--primary-color);
-    box-shadow: 0 0 0 2px rgba(0, 180, 255, 0.2);
+    box-shadow: 0 0 0 2px var(--focus-border);
 }
 
 /* Two short dropdowns next to each other; their lists may be wider than the fields. */
@@ -369,14 +406,7 @@ input[type="file"] {
     column-gap: 0.6rem;
 }
 
-/* Four narrow cards next to each other: no room for two fields in one. */
-@media (min-width: 993px) and (max-width: 1250px) {
-    .field-row {
-        grid-template-columns: minmax(0, 1fr);
-    }
-}
-
-.field-row .choices__list--single .choices__item {
+.action-fieldset .choices__list--single .choices__item {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -441,8 +471,8 @@ input[type="file"] {
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .icon-button:hover:not(:disabled) {
-    background-color: var(--primary-hover);
-    border-color: var(--primary-hover);
+    background-color: var(--muted-text);
+    border-color: var(--muted-text);
 }
 .icon-button:disabled {
     cursor: default;
@@ -473,15 +503,6 @@ input[type="file"] {
 .tool-row .main-action-button {
     flex: 1;
     margin-top: 0;
-}
-/* A little lighter than the field of the same size next to it. */
-.tool-row .main-action-button {
-    background-color: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.2);
-}
-.tool-row .main-action-button:hover {
-    background-color: var(--primary-hover);
-    border-color: var(--primary-hover);
 }
 /* Fields and buttons on one line get one height. */
 .tool-row .choices,
@@ -526,7 +547,7 @@ input[type="file"] {
     width: 18px;
     height: 18px;
     background-color: rgba(255,255,255,0.05);
-    border: 1px solid var(--border-color);
+    border: 1px solid #444;
     border-radius: 4px;
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
@@ -554,12 +575,12 @@ input[type="file"] {
 }
 
 .checkbox-label input[type="checkbox"]:focus + span::before {
-    box-shadow: 0 0 0 2px rgba(0, 180, 255, 0.2);
+    box-shadow: 0 0 0 2px var(--focus-border);
 }
 
 .actions-group {
     display: grid;
-    grid-template-columns: repeat(4, 1fr); /* 3 columns for wide screens */
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 1.5rem;
     margin-top: 1.5rem;
 }
@@ -594,7 +615,7 @@ input[type="file"] {
 
 .main-action-button:hover {
     background: var(--primary-hover);
-    border-color: var(--primary-hover);
+    border-color: var(--muted-text);
 }
 
 .main-action-button:disabled {
@@ -604,6 +625,30 @@ input[type="file"] {
     opacity: 0.5;
 }
 
+
+.action-fieldset .main-action-button:enabled {
+    color: var(--bg-color);
+    background: var(--primary-color);
+    border-color: var(--primary-color);
+}
+.action-fieldset .main-action-button:enabled:hover {
+    background: #fff;
+}
+.action-fieldset .main-action-button:disabled {
+    color: var(--muted-text);
+    opacity: 1;
+}
+.incompatible {
+    opacity: 0.4;
+}
+/* Link transcription remains independent of the file queue. */
+#tool-transcription:has(details[open]) {
+    opacity: 1;
+}
+.action-fieldset:focus-within {
+    position: relative;
+    z-index: 2;
+}
 
 /* History Section */
 #job-history h2 {
@@ -699,7 +744,7 @@ input[type="file"] {
 .history-pagination {
     display: flex;
     justify-content: center;
-    margin-bottom: 5rem;
+    margin-bottom: 1rem;
 }
 .load-more-button {
     width: auto;
@@ -716,7 +761,7 @@ input[type="file"] {
 #job-table {
     width: 100%;
     font-size: 0.9rem;
-    margin-bottom: 2em;
+    font-variant-numeric: tabular-nums;
 }
 
 #job-table th,
@@ -753,11 +798,34 @@ input[type="file"] {
     gap: 4px;
 }
 
-.file-cell-content {
+#job-table td[data-label="File Size"] .cell-value {
+    white-space: pre;
+}
+#job-table .input-size {
+    display: inline-block;
+    width: 10ch;
+    flex: none;
+    text-align: right;
+}
+#job-table .details-file-size .input-size {
+    width: auto;
+}
+.file-cell-content, .file-stem {
+    display: flex;
     min-width: 0;
+    overflow: hidden;
     white-space: nowrap;
+}
+.file-start, .file-end {
     overflow: hidden;
     text-overflow: ellipsis;
+}
+.file-end {
+    flex-shrink: 0;
+    max-width: 75%;
+}
+.file-ext {
+    flex: none;
 }
 .file-name-button {
     background: none;
@@ -790,7 +858,7 @@ input[type="file"] {
     height: 16px;
     margin: 0;
     background-color: transparent;
-    border: 1px solid rgba(255, 255, 255, 0.28);
+    border: 1px solid #444;
     border-radius: 4px;
     cursor: pointer;
 }
@@ -856,8 +924,8 @@ input[type="file"] {
     white-space: nowrap;
 }
 .status-pending, .status-processing, .status-queued, .status-uploading {
-    background-color: rgba(0,180,255,0.15);
-    color: #6fcbf5;
+    background-color: var(--secondary-color);
+    color: var(--primary-color);
 }
 .status-completed {
     background-color: rgba(38,194,129,0.15);
@@ -913,12 +981,7 @@ input[type="file"] {
 
 .progress-bar.indeterminate {
     width: 100%;
-    background: linear-gradient(
-        90deg, 
-        rgba(0,180,255,0.4) 25%, 
-        rgba(0,180,255,1) 50%, 
-        rgba(0,180,255,0.4) 75%
-    );
+    background: linear-gradient(90deg, var(--secondary-color) 25%, var(--primary-color) 50%, var(--secondary-color) 75%);
     background-size: 200% 100%;
     animation: indeterminate-scroll 2s linear infinite;
 }
@@ -950,10 +1013,17 @@ input[type="file"] {
  }
 
 .download-button {
-    background-color: var(--success-color);
-    color: #000000;
+    background: #091811;
+    border: 1px solid #1c392c;
+    color: var(--primary-color);
 }
-.download-button:hover { transform: scale(1.05); }
+@media (hover: hover) {
+    .download-button:hover {
+        background: var(--primary-color);
+        color: var(--bg-color);
+        border-color: var(--primary-color);
+    }
+}
 
 .cancel-button {
     background-color: var(--error-color);
@@ -974,8 +1044,8 @@ input[type="file"] {
     transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .preview-button:hover {
-    background-color: var(--primary-hover);
-    border-color: var(--primary-hover);
+    background-color: var(--muted-text);
+    border-color: var(--muted-text);
 }
 
 /* The ⋮ button and its menu; only narrow screens show the button. */
@@ -997,8 +1067,8 @@ input[type="file"] {
     z-index: 1001;
     min-width: 11.5rem;
     padding: 0.3rem;
-    background-color: #111417;
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    background-color: #111;
+    border: 1px solid #444;
     border-radius: 8px;
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
 }
@@ -1253,6 +1323,11 @@ input[type="file"] {
 
 /* --- Dark theme for Choices.js --- */
 .choices {
+    --choices-text-color: var(--muted-text);
+    --choices-primary-color: var(--secondary-color);
+    --choices-highlighted-color: var(--secondary-color);
+    --choices-keyline-color: #444;
+    --choices-item-color: var(--primary-color);
     font-size: 0.95rem;
 }
 .choices__inner {
@@ -1269,12 +1344,14 @@ input[type="file"] {
 }
 .is-focused .choices__inner {
      border-color: var(--primary-color);
-     box-shadow: 0 0 0 2px rgba(0, 180, 255, 0.2);
+     box-shadow: 0 0 0 2px var(--focus-border);
+}
+.choices__list--multiple .choices__item {
+    border-color: #444;
 }
 .choices__list--dropdown, .choices__list[aria-expanded] {
-    background-color: var(--surface);
-    border: 1px solid var(--primary-color);
-    border-top: none;
+    background-color: #0d0d0d;
+    border: 1px solid var(--focus-border);
     border-radius: 0 0 5px 5px;
 }
 .choices__list--dropdown .choices__item--selectable.is-highlighted, 
@@ -1291,7 +1368,7 @@ input[type="file"] {
     border-bottom: 1px solid var(--divider-color);
 }
 .choices__group .choices__heading {
-    color: var(--primary-hover);
+    color: var(--muted-text);
     font-size: 0.75rem;
     font-weight: 700;
     border-bottom: none;
@@ -1316,6 +1393,7 @@ input[type="file"] {
 
 /* --- Drag and Drop and Dialog Styles --- */
 .drag-overlay {
+    pointer-events: none;
     position: fixed;
     inset: 0;
     z-index: 9999;
@@ -1396,7 +1474,7 @@ body.dragging .drag-overlay {
 }
 .dialog-actions button:hover {
     background: var(--primary-hover);
-    border-color: var(--primary-hover);
+    border-color: var(--muted-text);
 }
 .dialog-secondary-action {
     background-color: transparent !important;
@@ -1433,10 +1511,73 @@ body.dragging .drag-overlay {
     100% { transform: rotate(360deg); }
 }
 
+/* Keep the controls and history actions in view on narrower laptops. */
+@media (min-width: 993px) and (max-width: 1199px) {
+    .actions-group {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #job-table td[data-label="File"] .cell-value {
+        max-width: 12em;
+    }
+}
+@media (min-width: 769px) and (max-width: 1199px) {
+    #job-table th, #job-table td {
+        padding-inline: 0.4rem;
+    }
+}
+
 /* --- Mobile   --- */
 @media (max-width: 992px) {
+    .mobile-switch, .tool-tabs {
+        display: grid;
+        gap: 0.3rem;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .mobile-switch {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        padding: 0.5rem 0;
+        margin-bottom: 0.5rem;
+        background: #000;
+    }
+    .tool-tabs {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        margin-top: 1rem;
+    }
+    .mobile-switch button, .tool-tabs button {
+        border: 1px solid var(--border-color);
+        background: transparent;
+        color: var(--muted-text);
+        font: inherit;
+        font-size: 0.85rem;
+        font-weight: 500;
+        min-height: 2.5rem;
+        border-radius: 5px;
+        padding: 0;
+        cursor: pointer;
+    }
+    .mobile-switch button[aria-pressed="true"], .tool-tabs button[aria-pressed="true"] {
+        border-color: var(--primary-color);
+        color: var(--primary-color);
+        background: #151515;
+    }
+    .action-fieldset:not(.is-current), main[data-view="tools"] #job-history,
+    main[data-view="history"] :is(.tool-tabs, .actions-group) {
+        display: none;
+    }
+    .processor-section {
+        margin-bottom: 0.5rem;
+    }
+    .history-header {
+        padding-top: 0.5rem;
+        border-top: 0;
+    }
+    .history-header.has-selection {
+        top: 3.5rem;
+    }
     .actions-group {
-        grid-template-columns: 1fr; /* Stack to 1 column on tablet and smaller */
+        grid-template-columns: minmax(0, 1fr);
     }
     .tool-fieldset {
         grid-column: auto;
@@ -1519,6 +1660,9 @@ tr.sub-job td[data-label="File"] .cell-value {
     word-break: break-word;
     text-wrap: wrap;
 }
+.details-download-link {
+    color: var(--primary-color);
+}
 .detail-value.error-text {
     max-height: 12em;
     overflow: auto;
@@ -1526,20 +1670,6 @@ tr.sub-job td[data-label="File"] .cell-value {
 }
 
 
-.format-counter {
-    position: fixed;
-    bottom: 1rem;
-    right: 1.5rem;
-    padding: 6px 10px;
-    border-radius: 4px;
-    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.7rem;
-    z-index: 1000;
-    color: var(--muted-text);
-}
 .footer-divider {
     width: 1px;
     height: 0.9em;
@@ -1547,6 +1677,9 @@ tr.sub-job td[data-label="File"] .cell-value {
 }
 
 @media (max-width: 480px) {
+    .tool-tabs {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
     .tool-row {
         align-items: stretch;
         flex-direction: column;
@@ -1572,7 +1705,6 @@ tr.sub-job td[data-label="File"] .cell-value {
     .container {
         max-width: none;
         margin-top: 0;
-        margin-bottom: calc(5rem + env(safe-area-inset-bottom));
         padding: 0.75rem;
         padding-left: max(0.75rem, env(safe-area-inset-left));
         padding-right: max(0.75rem, env(safe-area-inset-right));
@@ -1584,11 +1716,20 @@ tr.sub-job td[data-label="File"] .cell-value {
         top: 1.25rem;
         right: max(1rem, env(safe-area-inset-right));
     }
-    .upload-form fieldset {
+    .upload-form fieldset:focus-within, .table-wrapper:focus-within {
+    border-color: var(--focus-border);
+}
+
+.upload-form fieldset {
+    min-width: 0;
         padding: 0.9rem 1rem 1rem;
     }
-    .file-input-wrapper {
-        margin-top: 0.25rem;
+    header {
+        margin-bottom: 0.5rem;
+        padding-bottom: 0.5rem;
+    }
+    .file-drop-zone {
+        padding: 1rem 0.5rem;
     }
     .actions-group {
         gap: 1rem;
@@ -1660,7 +1801,7 @@ tr.sub-job td[data-label="File"] .cell-value {
     }
     #job-table tr {
         display: grid;
-        grid-template-columns: 2.25rem minmax(0, 1.5fr) minmax(5.4rem, 1fr) 2.75rem 4.75rem;
+        grid-template-columns: 2.25rem minmax(0, 1fr) 3.75rem 3.25rem 4.75rem;
         align-items: center;
         border-bottom: 1px solid var(--divider-color);
     }
@@ -1711,16 +1852,29 @@ tr.sub-job td[data-label="File"] .cell-value {
         height: 18px;
     }
 
-    /* File and task may take two lines each. */
-    .file-cell-content, td[data-label="Task"] .cell-value {
+    #job-table .file-cell-content {
+        align-items: center;
+    }
+    #job-table .file-stem {
         display: -webkit-box;
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 2;
-        overflow: hidden;
+        overflow-wrap: anywhere;
         white-space: normal;
     }
-    .file-cell-content {
-        overflow-wrap: anywhere;
+    #job-table .file-ext:not(:empty) {
+        background: #171717;
+        color: var(--muted-text);
+        border-radius: 3px;
+        padding: 0 0.2rem;
+        margin-left: 0.2rem;
+        font-size: 0.72rem;
+    }
+    .task-short {
+        display: block;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
     }
     .file-name-button {
         text-decoration: underline dotted rgba(255, 255, 255, 0.25);
@@ -1748,7 +1902,7 @@ tr.sub-job td[data-label="File"] .cell-value {
     .status-processing .status-icon {
         animation: spin 1.5s linear infinite;
     }
-    .status-label {
+    .status-label, .task-full {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -1812,50 +1966,25 @@ tr.sub-job td[data-label="File"] .cell-value {
     .detail-wide {
         grid-column: 1 / -1;
     }
-    .details-download-link {
-        color: var(--text-color);
-    }
 
-    /* Bottom line: state, user and formats, above the gesture bar of the phone */
-    .header-actions div {
-        padding: 3rem 1rem calc(0.9rem + env(safe-area-inset-bottom));
+    .status-bar {
+        gap: 0.45rem;
+        padding-inline: max(0.75rem, env(safe-area-inset-left)) max(0.75rem, env(safe-area-inset-right));
     }
-    .header-actions .connection-status {
-        font-size: 0.7rem;
-    }
-    .header-actions .user-info-container {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 0.6rem;
-        left: 6.25rem;
-        right: 6.75rem;
-        width: auto;
-        padding-left: 0;
-        padding-right: 0;
-    }
-    .user-info {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-    .user-info-prefix {
+    .user-info-prefix, .status-bar:has(.status-dot.error) .user-info-container {
         display: none;
     }
     .user-info-container .settings-link {
         margin: 0;
         color: var(--text-color);
-        line-height: 1;
     }
-    /* The message about a lost connection needs the room. */
-    .header-actions:has(.status-dot.error) .user-info-container {
-        display: none;
+}
+
+@media (max-width: 359px) {
+    #job-table tr {
+        grid-template-columns: 2rem minmax(0, 1fr) 3.4rem 3rem 4.65rem;
     }
-    .format-counter {
-        right: 1rem;
-        bottom: calc(0.9rem + env(safe-area-inset-bottom));
-        padding: 0;
-        line-height: 1.5;
+    .history-header .main-action-button {
+        padding-inline: 0.45rem;
     }
 }

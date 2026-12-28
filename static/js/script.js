@@ -48,7 +48,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Main form elements
     const mainFileInput = document.getElementById('main-file-input');
-    const mainFileName = document.getElementById('main-file-name');
+    const fileQueue = document.getElementById('file-queue');
+    const dropZone = document.querySelector('.file-drop-zone');
+    const workspace = document.querySelector('main');
+    const viewButtons = document.querySelectorAll('.mobile-switch button');
+    const toolTabs = document.querySelectorAll('.tool-tabs button');
+    const selectedFiles = [];
     const mainOutputFormatSelect = document.getElementById('main-output-format-select');
     const mainModelSizeSelect = document.getElementById('main-model-size-select');
     const mainWhisperLanguageSelect = document.getElementById('main-whisper-language-select');
@@ -58,6 +63,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const startOcrBtn = document.getElementById('start-ocr-btn');
     const startTranscriptionBtn = document.getElementById('start-transcription-btn');
     const startTtsBtn = document.getElementById('start-tts-btn');
+    const toolButtons = {
+        conversion: startConversionBtn, ocr: startOcrBtn, transcription: startTranscriptionBtn, tts: startTtsBtn,
+        pdf: document.getElementById('start-pdf-btn'), split_text: document.getElementById('start-split-btn'),
+    };
     // Only on the page when transcribing links is enabled.
     const urlInput = document.getElementById('main-url-input');
     const startUrlTranscriptionBtn = document.getElementById('start-url-transcription-btn');
@@ -88,7 +97,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const previewCloseBtn = document.getElementById('preview-close-btn');
 
     // Drag and Drop Elements
-    const dragOverlay = document.getElementById('drag-overlay');
     const actionDialog = document.getElementById('action-dialog');
     const dialogTitle = document.getElementById('dialog-title');
     const dialogDescription = document.getElementById('dialog-description');
@@ -157,12 +165,12 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     const TASK_LABELS = {
         academic_pandoc: 'Academic PDF', tts: 'Synthesize Speech', unzip: 'Unpack ZIP', pdf: 'PDF Tools', split_text: 'Split Text',
-        ocr: 'OCR', conversion: 'Convert', transcription: 'Transcription',
+        ocr: 'OCR', 'ocr-image': 'OCR', conversion: 'Convert', transcription: 'Transcription',
     };
     const PDF_ACTIONS = { edit: 'Arrange or merge pages', split: 'Split into files', rotate: 'Rotate', compress: 'Compress' };
     const PDF_BUTTONS = { edit: 'Open Editor', split: 'Split PDF', rotate: 'Rotate PDF', compress: 'Compress PDF' };
     const TEXT_EXTENSIONS = ['.txt', '.md', '.markdown'];
-    const MEDIA_EXTENSION_RE = /\.(mp3|wav|m4a|m4b|aac|flac|ogg|opus|wma|mp4|m4v|mkv|webm|mov|avi)$/;
+    const MEDIA_EXTENSION_RE = /\.(mp3|wav|m4a|m4b|aac|flac|ogg|opus|wma|mp4|m4v|mkv|webm|mov|avi|aiff?|ac3|eac3|mka|caf|mp2|au|ape|gsm|wmv|flv|ogv|3gp|mpe?g|ts|m2ts|mts|vob|f4v|mxf)$/;
     const renderedJobs = new Map();
     let newestUpdateMs = null; // newest updated_at seen, the cursor for incremental polling
     let historyOffset = 0;
@@ -405,12 +413,10 @@ document.addEventListener('DOMContentLoaded', () => {
         return new Date(job.created_at).toLocaleString(USER_LOCALE, DATETIME_FORMAT_OPTIONS);
     }
 
-    function formatJobFileSize(job) {
-        let text = job.input_filesize ? formatBytes(job.input_filesize) : '-';
-        if (job.status === 'completed' && job.output_filesize) {
-            text += ` → ${formatBytes(job.output_filesize)}`;
-        }
-        return text;
+    function fileSizeHtml(job) {
+        const input = job.input_filesize == null ? '-' : formatBytes(job.input_filesize);
+        const output = job.status === 'completed' && job.output_filesize != null ? ' → ' + formatBytes(job.output_filesize) : '';
+        return `<span class="input-size">${escapeHtml(input)}</span>${escapeHtml(output)}`;
     }
 
     function hasUsefulPreview(job) {
@@ -440,8 +446,13 @@ document.addEventListener('DOMContentLoaded', () => {
         return job.task_type !== 'unzip' && job.status === 'completed' && PREVIEW_EXTENSIONS.has(getFileExtension(processedBasename(job)));
     }
 
-    function taskTypeLabel(job) {
-        return (job.source_job_id ? '↳ ' : '') + plainTaskTypeLabel(job);
+    function taskLabelHtml(job) {
+        const full = (job.source_job_id ? '↳ ' : '') + plainTaskTypeLabel(job);
+        const short = job.task_type === 'conversion' && job.processed_filepath
+            ? '→ ' + job.processed_filepath.split('.').pop().toUpperCase()
+            : ({ academic_pandoc: '→ PDF', tts: 'TTS', unzip: 'ZIP', pdf: 'PDF', split_text: 'Split',
+                conversion: 'Convert', transcription: 'ASR' })[job.task_type] || full;
+        return `<span class="task-full">${escapeHtml(full)}</span><span class="task-short" aria-hidden="true" title="${escapeHtml(full)}">${escapeHtml(short)}</span>`;
     }
 
     function plainTaskTypeLabel(job) {
@@ -552,7 +563,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                     <div class="detail-item">
                         <span class="detail-label">File Size:</span>
-                        <span class="detail-value details-file-size">${escapeHtml(formatJobFileSize(job))}</span>
+                        <span class="detail-value details-file-size">${fileSizeHtml(job)}</span>
                     </div>
                     <div class="detail-item">
                         <span class="detail-label">ID:</span>
@@ -573,10 +584,18 @@ document.addEventListener('DOMContentLoaded', () => {
         return row.querySelector(`td[data-label="${label}"] .cell-value`);
     }
 
+    // Only the leading part shrinks. Keep the final identifier and extension in view.
+    function filenameParts(name) {
+        const ext = name.match(/\.[a-z0-9]{1,12}$/i)?.[0] || '';
+        const stem = Array.from(name.slice(0, name.length - ext.length));
+        const tail = stem.splice(Math.max(stem.length - 8, Math.ceil(stem.length / 2)));
+        return `<span class="file-stem"><span class="file-start">${escapeHtml(stem.join(''))}</span><span class="file-end">${escapeHtml(tail.join(''))}</span></span><span class="file-ext">${escapeHtml(ext)}</span>`;
+    }
+
     // The name opens the details of a job, or the list of files of a ZIP batch.
     function fileNameHtml(job) {
-        const name = escapeHtml(job.original_filename || 'No filename');
-        return `<button type="button" class="file-cell-content file-name-button" title="${name}" aria-expanded="false">${name}</button>`;
+        const name = job.original_filename || 'No filename';
+        return `<button type="button" class="file-cell-content file-name-button" title="${escapeHtml(name)}" aria-expanded="false">${filenameParts(name)}</button>`;
     }
 
     function toggleDetails(row, open) {
@@ -614,7 +633,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Below the button, or above it where the footer or the edge of the window is in the way.
         const anchor = button.getBoundingClientRect();
         const below = anchor.bottom + 4;
-        const fits = below + rowMenu.offsetHeight <= window.innerHeight - 48;
+        const fits = below + rowMenu.offsetHeight <= document.querySelector('.status-bar').getBoundingClientRect().top;
         rowMenu.style.top = `${fits ? below : Math.max(8, anchor.top - 4 - rowMenu.offsetHeight)}px`;
         rowMenu.style.left = `${Math.max(8, anchor.right - rowMenu.offsetWidth)}px`;
         rowMenu.querySelector('button:not([hidden])').focus({ preventScroll: true });
@@ -655,8 +674,8 @@ document.addEventListener('DOMContentLoaded', () => {
         row.innerHTML = `
             <td data-label="Select"><span class="cell-value">${checkboxHtml(job)}</span></td>
             <td data-label="File"><span class="cell-value">${expanderHtml}${fileNameHtml(job)}</span></td>
-            <td data-label="File Size"><span class="cell-value">${escapeHtml(formatJobFileSize(job))}</span></td>
-            <td data-label="Task"><span class="cell-value">${escapeHtml(taskTypeLabel(job))}</span></td>
+            <td data-label="File Size"><span class="cell-value">${fileSizeHtml(job)}</span></td>
+            <td data-label="Task"><span class="cell-value">${taskLabelHtml(job)}</span></td>
             <td data-label="Submitted"><span class="cell-value">${escapeHtml(formatJobDate(job))}</span></td>
             <td data-label="Status"><span class="cell-value status-cell-value">${statusCellHtml(job)}</span></td>
             <td data-label="Action" class="action-col"><span class="cell-value">${actionCellHtml(job)}</span></td>
@@ -698,12 +717,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if (job.original_filename !== previous.original_filename) {
             // A link is replaced by the title of the recording once it is downloaded.
             const nameButton = row.querySelector('.file-name-button');
-            if (nameButton) nameButton.textContent = nameButton.title = job.original_filename || 'No filename';
+            if (nameButton) {
+                nameButton.title = job.original_filename || 'No filename';
+                nameButton.innerHTML = filenameParts(nameButton.title);
+            }
         }
         const sizeCell = cellValue(row, 'File Size');
-        if (sizeCell) sizeCell.textContent = formatJobFileSize(job);
+        if (sizeCell) sizeCell.innerHTML = fileSizeHtml(job);
         const taskCell = cellValue(row, 'Task');
-        if (taskCell) taskCell.textContent = taskTypeLabel(job);
+        if (taskCell) taskCell.innerHTML = taskLabelHtml(job);
 
         const statusCell = cellValue(row, 'Status');
         const newStatusHtml = statusCellHtml(job);
@@ -921,11 +943,11 @@ document.addEventListener('DOMContentLoaded', () => {
         row.id = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
         row.className = 'upload-row';
         const escapedFilename = escapeHtml(file.name);
-        const taskLabel = escapeHtml(TASK_LABELS[taskType] || taskType);
+        const taskLabel = taskLabelHtml({ task_type: taskType });
         row.innerHTML = `
             <td data-label="Select"><span class="cell-value">-</span></td>
-            <td data-label="File"><span class="cell-value"><span class="file-cell-content" title="${escapedFilename}">${escapedFilename}</span></span></td>
-            <td data-label="File Size"><span class="cell-value">${escapeHtml(formatBytes(file.size))}</span></td>
+            <td data-label="File"><span class="cell-value"><span class="file-cell-content" title="${escapedFilename}">${filenameParts(file.name)}</span></span></td>
+            <td data-label="File Size"><span class="cell-value">${fileSizeHtml({ input_filesize: file.size })}</span></td>
             <td data-label="Task"><span class="cell-value">${taskLabel}</span></td>
             <td data-label="Submitted"><span class="cell-value">${escapeHtml(new Date().toLocaleString(USER_LOCALE, DATETIME_FORMAT_OPTIONS))}</span></td>
             <td data-label="Status"><span class="cell-value status-cell-value">${statusBadgeHtml(status)}</span></td>
@@ -1193,7 +1215,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function handleUrlTranscription() {
         const url = urlInput.value.trim();
-        if (!url) return alert('Please enter a link first.');
+        if (!url) return;
+        urlInput.readOnly = true;
         startUrlTranscriptionBtn.disabled = true;
         try {
             const response = await authFetch('/api/v1/transcribe-url', {
@@ -1207,6 +1230,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             if (!response.ok) throw new Error(await errorDetail(response, 'The link could not be submitted.'));
             renderJobRow(await response.json());
+            showView('history');
             urlInput.value = '';
             handleSelectionChange();
             requestPoll();
@@ -1214,7 +1238,8 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error('Error submitting link:', error);
             if (error.message !== 'Session expired') alert(error.message);
         } finally {
-            startUrlTranscriptionBtn.disabled = false;
+            urlInput.readOnly = false;
+            startUrlTranscriptionBtn.disabled = !urlInput.value.trim();
         }
     }
 
@@ -1258,37 +1283,44 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function handleTaskRequest(taskType) {
+        if (!selectedFiles.length || toolButtons[taskType].disabled) return;
         if (taskType === 'pdf' && pdfAction('main') === 'edit') {
-            // Files can also be added in the editor.
-            if (openPdfEditorWith(Array.from(mainFileInput.files))) {
-                mainFileInput.value = '';
-                updateFileName(mainFileInput, mainFileName);
-            }
-            return;
+            if (!openPdfEditorWith(selectedFiles.slice())) return;
+        } else {
+            const options = taskOptionsFromMainForm(taskType);
+            if (!options) return;
+            selectedFiles.forEach(file => queueUpload(file, taskType, options));
+            showView('history');
         }
-        if (mainFileInput.files.length === 0) return alert('Please choose one or more files first.');
-        const options = taskOptionsFromMainForm(taskType);
-        if (!options) return;
-        // Uploads run in the background queue, so more files can be chosen right away.
-        Array.from(mainFileInput.files).forEach(file => queueUpload(file, taskType, options));
-        mainFileInput.value = '';
-        updateFileName(mainFileInput, mainFileName);
+        selectedFiles.length = 0;
+        refreshQueue();
     }
 
     function setupDragAndDropListeners() {
         let dragCounter = 0;
-        window.addEventListener('dragenter', e => { e.preventDefault(); dragCounter++; document.body.classList.add('dragging'); });
-        window.addEventListener('dragleave', e => { e.preventDefault(); dragCounter = Math.max(0, dragCounter - 1); if (dragCounter === 0) document.body.classList.remove('dragging'); });
+        window.addEventListener('dragenter', e => {
+            if (!e.dataTransfer.types.includes('Files')) return;
+            e.preventDefault();
+            dragCounter++;
+            document.body.classList.toggle('dragging', !dropZone.contains(e.target));
+            dropZone.classList.toggle('drag-over', dropZone.contains(e.target));
+        });
+        function clearDrag() {
+            dragCounter = 0;
+            document.body.classList.remove('dragging');
+            dropZone.classList.remove('drag-over');
+        }
+        window.addEventListener('dragleave', () => { if (--dragCounter <= 0) clearDrag(); });
         window.addEventListener('dragover', e => e.preventDefault());
         window.addEventListener('drop', e => {
             e.preventDefault();
-            dragCounter = 0;
-            document.body.classList.remove('dragging');
-            if (e.target === dragOverlay || dragOverlay.contains(e.target)) {
-                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                    stagedFiles = Array.from(e.dataTransfer.files);
-                    showActionDialog();
-                }
+            clearDrag();
+            if (!e.dataTransfer.files.length) return;
+            if (dropZone.contains(e.target)) {
+                addFiles(e.dataTransfer.files);
+            } else {
+                stagedFiles = Array.from(e.dataTransfer.files);
+                showActionDialog();
             }
         });
     }
@@ -1304,31 +1336,25 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
-    // Grouped choices for every configured output format (used when no single input type is known).
-    function allFormatChoices() {
-        const tools = window.APP_CONFIG.conversionTools || {};
-        return Object.keys(tools).map(toolKey => toolFormatGroup(toolKey, tools[toolKey]));
+    // ZIP contents are checked by the server, so archives do not restrict the format list.
+    function inputTypes(files) {
+        return [...new Set(files.map(file => getFileExtension(file.name)))].filter(ext => ext !== '.zip');
     }
 
-    // Output formats of the tools that accept every selected file type. Computed in the browser
-    // from the embedded tool list, so it needs no request. ZIP files are converted file by file,
-    // so they don't restrict the list.
-    function formatChoicesForFiles(files) {
-        const extensions = [...new Set(Array.from(files || []).map(file => getFileExtension(file.name)))].filter(ext => ext !== '.zip');
-        if (extensions.length === 0) return allFormatChoices();
-        const tools = window.APP_CONFIG.conversionTools || {};
-        const groups = Object.keys(tools)
-            .filter(toolKey => extensions.every(ext => (tools[toolKey].supported_input || []).includes(ext)))
-            .map(toolKey => toolFormatGroup(toolKey, tools[toolKey]));
-        if (groups.length > 0) return groups;
-        const label = files.length === 1 ? `No conversion available for ${extensions[0] || 'this file type'}` : 'No output format supports all selected files';
-        return [{ value: '', label, disabled: true }];
+    function conversionToolsFor(types) {
+        return Object.entries(window.APP_CONFIG.conversionTools || {}).filter(([, tool]) =>
+            Object.keys(tool.formats || {}).length && types.every(ext => tool.supported_input?.includes(ext)));
     }
 
     function setFormatChoices(choices, files) {
-        if (!choices) return;
+        const types = inputTypes(files);
+        const groups = conversionToolsFor(types).map(([key, tool]) => toolFormatGroup(key, tool));
+        if (!groups.length) {
+            const label = files.length === 1 ? `No conversion available for ${types[0] || 'this file type'}` : 'No output format supports all selected files';
+            groups.push({ value: '', label, disabled: true });
+        }
         choices.clearStore();
-        choices.setChoices(formatChoicesForFiles(files), 'value', 'label', true);
+        choices.setChoices(groups, 'value', 'label', true);
     }
 
     function showDialogView(viewName) {
@@ -1342,20 +1368,22 @@ document.addEventListener('DOMContentLoaded', () => {
         if (viewName !== 'tts') stopVoiceSample();
     }
 
-    // The tasks that can use the result of a job. A ZIP is processed file by file.
-    function continuationTasks(job) {
-        const name = resultName(job), extension = getFileExtension(name);
-        if (!extension) return [];
-        const isZip = extension === '.zip';
+    // Every file needs to work with the same tool. ZIP contents are checked by the server.
+    function compatibleTasks(files) {
+        const types = inputTypes(files);
         const tasks = [];
-        const tools = window.APP_CONFIG.conversionTools || {};
-        if (isZip || Object.values(tools).some(tool => (tool.supported_input || []).includes(extension))) tasks.push('conversion');
-        if (isZip || (UPLOAD_LIMITS.ocr_extensions || []).includes(extension)) tasks.push('ocr');
-        if (isZip || MEDIA_EXTENSION_RE.test(extension)) tasks.push('transcription');
-        if (isZip || (UPLOAD_LIMITS.tts_extensions || []).includes(extension)) tasks.push('tts');
-        if (isZip || extension === '.pdf') tasks.push('pdf');
-        if (isZip || TEXT_EXTENSIONS.includes(extension)) tasks.push('split_text');
+        if (conversionToolsFor(types).length) tasks.push('conversion');
+        if (types.every(ext => UPLOAD_LIMITS.ocr_extensions?.includes(ext))) tasks.push('ocr');
+        if (types.every(ext => MEDIA_EXTENSION_RE.test(ext))) tasks.push('transcription');
+        if (types.every(ext => UPLOAD_LIMITS.tts_extensions?.includes(ext))) tasks.push('tts');
+        if (types.every(ext => ext === '.pdf')) tasks.push('pdf');
+        if (types.every(ext => TEXT_EXTENSIONS.includes(ext))) tasks.push('split_text');
         return tasks;
+    }
+
+    function continuationTasks(job) {
+        const name = resultName(job);
+        return getFileExtension(name) ? compatibleTasks([{ name }]) : [];
     }
 
     function showContinueDialog(jobId) {
@@ -1379,9 +1407,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function showActionDialog() {
-        const every = extensions => stagedFiles.every(file => extensions.includes(getFileExtension(file.name)));
-        const tasks = stagedJob ? continuationTasks(stagedJob) : ['conversion', 'ocr', 'transcription', 'tts',
-            ...(every(['.pdf', '.zip']) ? ['pdf'] : []), ...(every([...TEXT_EXTENSIONS, '.zip']) ? ['split_text'] : [])];
+        const tasks = compatibleTasks(stagedFiles);
+        if (!stagedJob && (!tasks.length || stagedFiles.some(file => uploadProblem(file)))) {
+            addFiles(stagedFiles);
+            stagedFiles = null;
+            return;
+        }
         dialogTitle.textContent = stagedJob ? 'Continue With the Result' : 'Choose Action';
         if (!stagedJob) {
             dialogDescription.textContent = `${stagedFiles.length} file${stagedFiles.length === 1 ? '' : 's'} dropped. What would you like to do?`;
@@ -1392,7 +1423,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const buttons = { conversion: dialogConvertBtn, ocr: dialogOcrBtn, transcription: dialogTranscribeBtn, tts: dialogTtsBtn, pdf: dialogPdfBtn, split_text: dialogSplitBtn };
         Object.entries(buttons).forEach(([task, button]) => { button.hidden = !tasks.includes(task); });
         // The editor works on finished PDFs, not on the files in a ZIP.
-        setPdfActions('dialog', every(['.pdf']) && (!stagedJob || stagedJob.status === 'completed'));
+        setPdfActions('dialog', stagedFiles.every(file => getFileExtension(file.name) === '.pdf') && (!stagedJob || stagedJob.status === 'completed'));
 
         if (dialogConversionChoices) dialogConversionChoices.destroy();
         dialogConversionChoices = new Choices(dialogOutputFormatSelect, { searchEnabled: true, itemSelectText: 'Select', shouldSort: false, placeholder: true, placeholderValue: 'Select a format...' });
@@ -1482,7 +1513,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (!options) return;
         if (stagedJob) queueNextStep(stagedJob, action, options);
-        else stagedFiles.forEach(file => queueUpload(file, action, options));
+        else {
+            stagedFiles.forEach(file => queueUpload(file, action, options));
+            showView('history');
+        }
         closeActionDialog();
     }
 
@@ -1548,13 +1582,14 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (error) {
             console.error("Couldn't load TTS voices:", error);
             if (error.message !== 'Session expired') setTtsPlaceholder('Error loading voices');
+        } finally {
+            updateTools();
         }
     }
 
     function initializeSelectors() {
         const prefs = loadPrefs();
         conversionChoices = new Choices(mainOutputFormatSelect, { searchEnabled: true, itemSelectText: 'Select', shouldSort: false, placeholder: true, placeholderValue: 'Select a format...' });
-        conversionChoices.setChoices(allFormatChoices(), 'value', 'label', true);
 
         if (prefs.whisperModel && Array.from(mainModelSizeSelect.options).some(o => o.value === prefs.whisperModel)) {
             mainModelSizeSelect.value = prefs.whisperModel;
@@ -1595,7 +1630,7 @@ document.addEventListener('DOMContentLoaded', () => {
             setPdfActions(prefix);
             document.getElementById(`${prefix}-pdf-action`).addEventListener('change', () => showPdfFields(prefix));
         }
-        pdfEditor = window.createPdfEditor({ authFetch, apiUrl, errorDetail, uploadPdf, onCreated: showNewJob });
+        pdfEditor = window.createPdfEditor({ authFetch, apiUrl, errorDetail, uploadPdf, onCreated: job => { showNewJob(job); showView('history'); } });
 
         if (mainOcrLanguageSelect) {
             ocrLanguageChoices = new Choices(mainOcrLanguageSelect, { removeItemButton: true, searchEnabled: true, itemSelectText: '', shouldSort: true, placeholder: true, placeholderValue: 'Server default' });
@@ -1603,12 +1638,68 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function updateFileName(input, nameDisplay) {
-        const numFiles = input.files.length;
-        nameDisplay.textContent = numFiles === 1 ? input.files[0].name : (numFiles > 1 ? `${numFiles} files selected` : 'No files chosen');
-        nameDisplay.title = numFiles > 1 ? Array.from(input.files).map(f => f.name).join(', ') : nameDisplay.textContent;
-        // Only the formats that work for the chosen file(s); all formats when none is chosen.
-        setFormatChoices(conversionChoices, input.files);
+    function showView(view) {
+        workspace.dataset.view = view;
+        viewButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === view)));
+        closeRowMenu();
+        if (window.matchMedia('(max-width: 992px)').matches) window.scrollTo(0, 0);
+    }
+
+    function selectTool(id) {
+        toolTabs.forEach(tab => {
+            const card = document.getElementById(tab.getAttribute('aria-controls'));
+            tab.setAttribute('aria-pressed', String(card.id === id));
+            card.classList.toggle('is-current', card.id === id);
+        });
+    }
+
+    function addFiles(files) {
+        if (!files.length) return;
+        selectedFiles.push(...files);
+        showView('tools');
+        refreshQueue();
+    }
+
+    function refreshQueue() {
+        fileQueue.replaceChildren();
+        selectedFiles.forEach((file, index) => {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'file-chip';
+            chip.title = file.name;
+            chip.setAttribute('aria-label', 'Remove ' + file.name);
+            chip.innerHTML = `<span class="file-cell-content">${filenameParts(file.name)}</span><span aria-hidden="true">×</span>`;
+            chip.addEventListener('click', () => {
+                selectedFiles.splice(index, 1);
+                refreshQueue();
+                (fileQueue.children[index] || fileQueue.lastElementChild || mainFileInput).focus();
+            });
+            fileQueue.append(chip);
+        });
+        setFormatChoices(conversionChoices, selectedFiles);
+        const allowEditor = !selectedFiles.some(file => getFileExtension(file.name) === '.zip');
+        const editorListed = Boolean(document.querySelector('#main-pdf-action option[value="edit"]'));
+        if (allowEditor !== editorListed) setPdfActions('main', allowEditor);
+        updateTools(true);
+    }
+
+    function updateTools(queueChanged = false) {
+        const loaded = selectedFiles.length > 0;
+        const invalid = selectedFiles.find(file => uploadProblem(file));
+        const hasVoices = ttsModelsCache.some(group => group.choices?.length);
+        const tasks = invalid || !loaded ? [] : compatibleTasks(selectedFiles).filter(task => task !== 'tts' || hasVoices);
+        document.getElementById('file-warning').textContent = invalid ? `${invalid.name} — ${uploadProblem(invalid)}` :
+            (loaded && !tasks.length ? 'No tool supports this selection. Remove a file or choose another type.' : '');
+        for (const [task, button] of Object.entries(toolButtons)) {
+            const card = button.closest('fieldset');
+            const compatible = tasks.includes(task);
+            button.disabled = !loaded || !compatible;
+            card.classList.toggle('incompatible', loaded && !compatible);
+            document.querySelector(`.tool-tabs [aria-controls="${card.id}"]`).classList.toggle('incompatible', loaded && !compatible);
+        }
+        if (queueChanged && tasks.length && document.querySelector('.is-current.incompatible')) {
+            selectTool('tool-' + tasks[0]);
+        }
     }
 
     async function updateFormatCounts() {
@@ -1825,21 +1916,26 @@ document.addEventListener('DOMContentLoaded', () => {
         if (loginContainer) loginContainer.style.display = 'none';
 
         // Setup event listeners
-        startConversionBtn.addEventListener('click', () => handleTaskRequest('conversion'));
-        startOcrBtn.addEventListener('click', () => handleTaskRequest('ocr'));
-        startTranscriptionBtn.addEventListener('click', () => handleTaskRequest('transcription'));
-        startTtsBtn.addEventListener('click', () => handleTaskRequest('tts'));
-        document.getElementById('start-pdf-btn').addEventListener('click', () => handleTaskRequest('pdf'));
-        document.getElementById('start-split-btn').addEventListener('click', () => handleTaskRequest('split_text'));
+        for (const [task, button] of Object.entries(toolButtons)) {
+            button.addEventListener('click', () => handleTaskRequest(task));
+        }
+        viewButtons.forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
+        toolTabs.forEach(tab => tab.addEventListener('click', () => selectTool(tab.getAttribute('aria-controls'))));
         sampleButtons.forEach(button => button.addEventListener('click', () => playVoiceSample(button)));
         voicePlayer.addEventListener('ended', () => setSampleState('idle'));
         if (startUrlTranscriptionBtn) {
             startUrlTranscriptionBtn.addEventListener('click', handleUrlTranscription);
+            urlInput.addEventListener('input', () => {
+                startUrlTranscriptionBtn.disabled = !urlInput.value.trim();
+            });
             urlInput.addEventListener('keydown', e => {
-                if (e.key === 'Enter') { e.preventDefault(); handleUrlTranscription(); }
+                if (e.key === 'Enter') { e.preventDefault(); startUrlTranscriptionBtn.click(); }
             });
         }
-        mainFileInput.addEventListener('change', () => updateFileName(mainFileInput, mainFileName));
+        mainFileInput.addEventListener('change', () => {
+            addFiles(mainFileInput.files);
+            mainFileInput.value = '';
+        });
         downloadSelectedBtn.addEventListener('click', handleBatchDownload);
         deleteSelectedBtn.addEventListener('click', handleBatchDelete);
         selectAllJobsCheckbox.addEventListener('change', () => {
@@ -1990,6 +2086,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Initialize UI
         initializeSelectors();
+        refreshQueue();
         loadInitialJobs();
         setupDragAndDropListeners();
         updateFormatCounts();

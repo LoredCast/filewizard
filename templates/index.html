@@ -88,16 +88,6 @@
     <div id="app-container" style="display: none;">
         <div class="container">
             <div class="header-actions">
-                {% if user and not local_only_mode %}
-                    <div id="user-info-container" class="user-info-container" style="z-index: 3;">
-                    <span class="user-info"><span class="user-info-prefix">Logged in as </span>{{ user.name }}</span>
-                    <a href="/logout" title="Logout" class="settings-link">Logout</a>
-                    </div>
-                {% endif %}
-                <div id="connection-status" class="connection-status">
-                    <span id="status-indicator" class="status-dot idle"></span>
-                    <span id="status-text">Connecting…</span>
-                </div>
                 <a href="/settings" title="Settings" class="settings-link"><i class="fa">&#xf1de;</i></a>
             </div>
 
@@ -105,38 +95,48 @@
                 <h1>File Wizard</h1>
             </header>
 
-            <main>
+            <main data-view="tools">
+                <div class="mobile-switch" role="group" aria-label="Workspace">
+                    <button type="button" data-view="tools" aria-pressed="true" aria-controls="tool-cards">Tools</button>
+                    <button type="button" data-view="history" aria-pressed="false" aria-controls="job-history">History</button>
+                </div>
                 <section class="processor-section">
                     <form id="main-action-form" class="upload-form">
-                        <fieldset>
-                            <legend><h2>Choose Files</h2></legend>
-                            <div class="file-input-wrapper">
-                                 <input type="file" name="file" id="main-file-input" required multiple>
-                                 <label for="main-file-input" class="file-input-label">Choose Files...</label>
-                                 <span id="main-file-name" class="file-name">No files chosen</span>
-                            </div>
-                        </fieldset>
+                        <div class="file-drop-zone">
+                            <input type="file" name="file" id="main-file-input" multiple>
+                            <label for="main-file-input" class="file-input-label">
+                                <i class="fa" aria-hidden="true">&#xf093;</i>
+                                <strong>Choose Files</strong> or drop them here
+                            </label>
+                            <div id="file-queue" aria-live="polite"></div>
+                            <div id="file-warning" role="status"></div>
+                        </div>
 
-                        <div class="actions-group">
-                            <fieldset class="action-fieldset">
+                        <div class="tool-tabs" role="group" aria-label="Choose a tool">
+                            {% for tool, label in [('conversion', 'Convert'), ('ocr', 'OCR'), ('transcription', 'Transcribe'), ('tts', 'TTS'), ('pdf', 'PDF'), ('split_text', 'Split')] %}
+                            <button type="button" aria-controls="tool-{{ tool }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+                            {% endfor %}
+                        </div>
+                        <div class="actions-group" id="tool-cards">
+                            <fieldset class="action-fieldset is-current" id="tool-conversion">
                                 <legend><h2>Convert</h2></legend>
                                 <div class="form-control">
                                     <label for="main-output-format-select">Output Format</label>
                                     <select name="output_format" id="main-output-format-select" required></select>
                                 </div>
-                                <button type="button" id="start-conversion-btn" class="main-action-button">Start Conversion</button>
+                                <button type="button" id="start-conversion-btn" class="main-action-button" disabled>Start Conversion</button>
                             </fieldset>
 
-                            <fieldset class="action-fieldset">
+                            <fieldset class="action-fieldset" id="tool-ocr">
                                 <legend><h2>OCR PDF/Image</h2></legend>
                                 <div class="form-control">
                                     <label for="main-ocr-language-select">Document Language</label>
                                     <select name="ocr_language" id="main-ocr-language-select" multiple></select>
                                 </div>
-                                <button type="button" id="start-ocr-btn" class="main-action-button">Start OCR</button>
+                                <button type="button" id="start-ocr-btn" class="main-action-button" disabled>Start OCR</button>
                             </fieldset>
 
-                            <fieldset class="action-fieldset">
+                            <fieldset class="action-fieldset" id="tool-transcription">
                                 <legend><h2>Transcribe A/V</h2></legend>
                                 <div class="field-row">
                                     <div class="form-control">
@@ -168,35 +168,35 @@
                                     <div class="form-control">
                                         <input type="url" id="main-url-input" class="text-input" maxlength="2048" placeholder="https://…" autocomplete="off" aria-label="YouTube or podcast link">
                                     </div>
-                                    <button type="button" id="start-url-transcription-btn" class="main-action-button">Transcribe Link</button>
+                                    <button type="button" id="start-url-transcription-btn" class="main-action-button" disabled>Transcribe Link</button>
                                 </details>
                                 {% endif %}
-                                <button type="button" id="start-transcription-btn" class="main-action-button">Start Transcription</button>
+                                <button type="button" id="start-transcription-btn" class="main-action-button" disabled>Start Transcription</button>
                             </fieldset>
 
-                            <fieldset class="action-fieldset">
+                            <fieldset class="action-fieldset" id="tool-tts">
                                 <legend><h2>Text-to-Speech</h2></legend>
                                 {{- voice_select("main") }}
                                 {{- tts_options("main") }}
-                                <button type="button" id="start-tts-btn" class="main-action-button">Start Synthesis</button>
+                                <button type="button" id="start-tts-btn" class="main-action-button" disabled>Start Synthesis</button>
                             </fieldset>
 
-                            <fieldset class="action-fieldset tool-fieldset">
+                            <fieldset class="action-fieldset tool-fieldset" id="tool-pdf">
                                 <legend><h2>PDF Tools</h2></legend>
                                 <div class="tool-row">
                                     {{- pdf_options("main") }}
-                                    <button type="button" id="start-pdf-btn" class="main-action-button">Open Editor</button>
+                                    <button type="button" id="start-pdf-btn" class="main-action-button" disabled>Open Editor</button>
                                 </div>
                             </fieldset>
 
-                            <fieldset class="action-fieldset tool-fieldset">
+                            <fieldset class="action-fieldset tool-fieldset" id="tool-split_text">
                                 <legend><h2>Split Text (TXT, MD)</h2></legend>
                                 <div class="tool-row">
                                     <div class="form-control">
                                         <label for="main-split-parts">Number of files</label>
                                         <input type="number" id="main-split-parts" class="text-input" min="2" max="1000" value="10">
                                     </div>
-                                    <button type="button" id="start-split-btn" class="main-action-button">Split Text</button>
+                                    <button type="button" id="start-split-btn" class="main-action-button" disabled>Split Text</button>
                                 </div>
                             </fieldset>
                         </div>
@@ -255,6 +255,21 @@
                 </section>
             </main>
         </div>
+        <footer class="status-bar">
+            {% if user and not local_only_mode %}
+                <div id="user-info-container" class="user-info-container">
+                    <span class="user-info"><span class="user-info-prefix">Logged in as </span>{{ user.name }}</span>
+                    <a href="/logout" title="Logout" class="settings-link">Logout</a>
+                </div>
+            {% endif %}
+            <div id="connection-status" class="connection-status">
+                <span id="status-indicator" class="status-dot idle"></span>
+                <span id="status-text">Connecting…</span>
+            </div>
+            <div id="format-counter" class="format-counter" style="display: none;">
+                <span><span id="input-format-count"></span> in</span><span class="footer-divider" aria-hidden="true"></span><span><span id="output-format-count"></span> out</span>
+            </div>
+        </footer>
     </div>
 
     <div id="drag-overlay" class="drag-overlay">
@@ -432,9 +447,6 @@
         <button type="button" role="menuitem" data-menu-action="preview"><i class="fa" aria-hidden="true">&#xf06e;</i>Preview</button>
         <button type="button" role="menuitem" data-menu-action="continue"><i class="fa" aria-hidden="true">&#xf061;</i>Use in another task</button>
         <button type="button" role="menuitem" data-menu-action="details"><i class="fa" aria-hidden="true">&#xf05a;</i>Details</button>
-    </div>
-    <div id="format-counter" class="format-counter" style="display: none;">
-        <span><span id="input-format-count"></span> in</span><span class="footer-divider" aria-hidden="true"></span><span><span id="output-format-count"></span> out</span>
     </div>
     <!-- Server-side configuration for script.js. A data block (not executed) keeps inline scripts out so the CSP can forbid them. -->
     <script type="application/json" id="app-config">{{ {"conversionTools": conversion_tools, "uploadLimits": upload_limits, "user": user, "local_only_mode": local_only_mode, "previewExtensions": preview_extensions} | tojson }}</script>

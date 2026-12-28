@@ -90,9 +90,9 @@ https://github.com/LoredCast/filewizard/wiki
 
 ## Usage
 1. Open `http://127.0.0.1:8000`.
-2. Drag & drop or choose files.
-3. Select action: Convert, OCR, Transcribe, or Text-to-Speech.
-4. Track job progress in the History table (updates automatically).
+2. Choose files or drop them in the dashed area. Click a file chip to remove it. Dropping files elsewhere opens the action dialog.
+3. Choose a tool that works with every queued file. Incompatible tools appear dimmed.
+4. Track progress in History. On smaller screens, switch between Tools and History and use the tool tabs to jump straight to a task.
 
 ### Text-to-speech and audiobooks
 - **Output:** *Audiobook (M4B)* and *MP3* carry chapter marks, title, author and the EPUB's cover image. Chapters come from the table of contents of an EPUB, or the headings of a Markdown file.
