@@ -186,6 +186,26 @@ git push origin 0.5.0
 
 `v0.5.0` and `0.5` work as tag names too. The workflow runs the `pytest` suite first, then builds and smoke-tests each image and publishes the same tags as `scripts/docker-release.sh promote`; a pre-release tag such as `0.5.4-rc1` only gets its version tags. Progress is visible in the *Actions* tab; afterwards check the result with `docker buildx imagetools inspect loredcast/filewizard:0.5.4`. *Run workflow* on the Actions page builds selected (or all) variants and optionally publishes them under a chosen tag prefix (default `edge`, giving `edge`, `edge-small` and `edge-cuda`) for testing without a tag. Pull requests that change the app or image run `pytest` and smoke-test the small image.
 
+### Promote a tested nightly
+
+Run **Docker image** on branch `nightly` with `push=true`, `tag=nightly` and `variants=all`. GitHub builds and publishes the images on its runners. Save the run ID from the Actions URL. After the run succeeds, preview the exact images from a checkout containing the tested commit. Replace the example ID with your run ID.
+
+```bash
+scripts/promote-nightly.py 52347755162
+```
+
+The preview prints immutable image references for `nightly`, `nightly-small` and `nightly-cuda`. Use the corresponding `loredcast/filewizard@sha256:…` reference for your production test. Keep your previous digest for rollback. The command needs Python 3, Git, an authenticated GitHub CLI with access to the run logs, and Docker Buildx. For promotion, sign in with `docker login` and use a Git account allowed to push to `origin/main`.
+
+After testing and reviewing the separate CI audit, apply the promotion with the same run ID.
+
+```bash
+scripts/promote-nightly.py 52347755162 --apply
+```
+
+The command reads the first attempt's publication logs and checks every platform's commit and variant before writing. It fast-forwards `origin/main` to that commit, then copies the manifests by digest to `latest`, `small`, `cuda` and `latest-cuda`. Your working branch stays where it is. The images retain their `nightly-<short SHA>` version in `/health`. Numeric Docker and Git tags stay untouched. Pushing a numeric Git tag triggers a separate build.
+
+Git and Docker Hub update separately. If a registry operation fails after the Git push, correct the issue and repeat the same command. If the run logs expire or main has diverged, the script stops before publishing.
+
 ## Reproducible builds
 
 Rebuilding the same commit produces the same software:
