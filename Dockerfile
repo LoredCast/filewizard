@@ -50,7 +50,7 @@ RUN --mount=type=bind,source=docker/install-system-packages.sh,target=/tmp/insta
 
 # Full-only converters layered on top of system-small-apt so base layers are shared.
 FROM system-small-apt AS system-full-apt
-ARG TARGETARCH SOURCE_DATE_EPOCH
+ARG TARGETARCH UBUNTU_SNAPSHOT SOURCE_DATE_EPOCH
 RUN --mount=type=bind,source=docker/install-system-packages.sh,target=/tmp/install-system-packages.sh \
     --mount=type=cache,id=apt-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
@@ -63,7 +63,7 @@ FROM system-full-apt AS system-cuda-apt
 # Calibre is installed in its own layer so version bumps in docker/versions.env do not
 # invalidate the apt/TeX layers above.
 FROM system-${VARIANT}-apt AS system
-ARG TARGETARCH SOURCE_DATE_EPOCH
+ARG TARGETARCH UBUNTU_SNAPSHOT SOURCE_DATE_EPOCH
 RUN --mount=type=bind,source=docker/install-system-packages.sh,target=/tmp/install-system-packages.sh \
     --mount=type=bind,source=docker/versions.env,target=/tmp/versions.env \
     --mount=type=cache,id=apt-${TARGETARCH},target=/var/cache/apt,sharing=locked \
@@ -132,6 +132,7 @@ COPY filewizard/ filewizard/
 COPY templates/ templates/
 COPY static/ static/
 RUN set -eux; \
+    rm -f /etc/apt/filewizard-live-archive; \
     mkdir -p /app/config /app/data /app/models /app/uploads /app/processed; \
     chown filewizard:filewizard /app/config /app/data /app/models /app/uploads /app/processed
 

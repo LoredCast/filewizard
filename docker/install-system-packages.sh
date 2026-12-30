@@ -11,6 +11,31 @@
 set -eux
 
 mode="$1"
+live_archive_marker=/etc/apt/filewizard-live-archive
+use_snapshot=0
+
+write_apt_sources() {
+    # Package sources: a dated snapshot of the Ubuntu archive makes rebuilds install the same
+    # versions. Canonical publishes no public snapshots of the ports archive (arm64).
+    if [ "${TARGETARCH}" = "amd64" ]; then
+        if [ "${use_snapshot}" = "1" ]; then
+            uri="https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}"
+        else
+            uri="https://archive.ubuntu.com/ubuntu"
+        fi
+    else
+        uri="https://ports.ubuntu.com/ubuntu-ports"
+    fi
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
+    cat > /etc/apt/sources.list.d/ubuntu.sources <<EOF
+Types: deb
+URIs: ${uri}
+Suites: noble noble-updates noble-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+Check-Valid-Until: no
+EOF
+}
 
 configure_apt() {
     # Skip docs, manpages, and non-English locales (~150-300 MB smaller and faster dpkg unpack).
@@ -32,25 +57,14 @@ EOF
     rm -f /etc/apt/apt.conf.d/docker-clean
     printf 'Binary::apt::APT::Keep-Downloaded-Packages "true";\n' > /etc/apt/apt.conf.d/99-keep-cache
 
-    # Package sources: a dated snapshot of the Ubuntu archive makes rebuilds install the same
-    # versions. Canonical publishes no public snapshots of the ports archive (arm64).
-    if [ "${TARGETARCH}" = "amd64" ]; then
-        uri="https://archive.ubuntu.com/ubuntu"
-        if [ -n "${UBUNTU_SNAPSHOT:-}" ]; then
-            uri="https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}"
-        fi
+    # The snapshot service occasionally throttles or returns 503. After a failed attempt the
+    # build falls back to the live archive; the marker makes later image layers use it too.
+    if [ "${TARGETARCH}" = "amd64" ] && [ -n "${UBUNTU_SNAPSHOT:-}" ] && [ ! -f "${live_archive_marker}" ]; then
+        use_snapshot=1
     else
-        uri="https://ports.ubuntu.com/ubuntu-ports"
+        use_snapshot=0
     fi
-    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
-    cat > /etc/apt/sources.list.d/ubuntu.sources <<EOF
-Types: deb
-URIs: ${uri}
-Suites: noble noble-updates noble-security
-Components: main restricted universe multiverse
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-Check-Valid-Until: no
-EOF
+    write_apt_sources
 }
 
 cleanup_apt_metadata() {
@@ -70,11 +84,56 @@ run_apt() {
     fi
 }
 
+apt_retry() {
+    # apt-get already retries individual downloads; retrying the whole command also resumes
+    # from the .deb files cached by the previous attempt.
+    attempts="${APT_RETRIES:-3}"
+    delay="${APT_RETRY_DELAY:-5}"
+    attempt=1
+    while :; do
+        if run_apt "$@"; then
+            return 0
+        fi
+        if [ "${attempt}" -ge "${attempts}" ]; then
+            return 1
+        fi
+        echo "apt-get $* failed (attempt ${attempt}/${attempts}); retrying in ${delay}s" >&2
+        sleep "${delay}"
+        attempt=$((attempt + 1))
+        delay=$((delay * 2))
+        if [ "${delay}" -gt 60 ]; then
+            delay=60
+        fi
+    done
+}
+
+fallback_to_live_archive() {
+    echo "Warning: Ubuntu snapshot downloads failed; falling back to the live Ubuntu archive" >&2
+    use_snapshot=0
+    : > "${live_archive_marker}"
+    write_apt_sources
+}
+
+apt_do() {
+    if apt_retry "$@"; then
+        return 0
+    fi
+    if [ "${use_snapshot}" = "1" ]; then
+        fallback_to_live_archive
+        if [ "$1" != "update" ]; then
+            apt_retry update
+        fi
+        apt_retry "$@"
+        return
+    fi
+    return 1
+}
+
 case "${mode}" in
     python-builder)
         configure_apt
-        run_apt update
-        FORCE_SOURCE_DATE=1 run_apt install -y --no-install-recommends \
+        apt_do update
+        FORCE_SOURCE_DATE=1 apt_do install -y --no-install-recommends \
             ca-certificates python3 python3-venv
         cleanup_apt_metadata
         ;;
@@ -95,11 +154,11 @@ case "${mode}" in
             libfontconfig1 libfreetype6 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1 \
             libasound2t64 libdbus-1-3"
 
-        run_apt update
+        apt_do update
         # Security updates for the packages already in the base image (from the same snapshot on amd64).
-        FORCE_SOURCE_DATE=1 run_apt upgrade -y --no-install-recommends
+        FORCE_SOURCE_DATE=1 apt_do upgrade -y --no-install-recommends
         # shellcheck disable=SC2086  # the package lists are meant to be split into words
-        FORCE_SOURCE_DATE=1 run_apt install -y --no-install-recommends \
+        FORCE_SOURCE_DATE=1 apt_do install -y --no-install-recommends \
             ca-certificates python3 python3-venv supervisor \
             tesseract-ocr ${ocr_langs} \
             ghostscript poppler-utils unpaper \
@@ -116,8 +175,9 @@ case "${mode}" in
         ;;
 
     full-extra)
-        run_apt update
-        FORCE_SOURCE_DATE=1 run_apt install -y --no-install-recommends \
+        configure_apt
+        apt_do update
+        FORCE_SOURCE_DATE=1 apt_do install -y --no-install-recommends \
             texlive-xetex texlive-latex-recommended texlive-fonts-recommended lmodern \
             inkscape potrace libjxl-tools librsvg2-bin
         cleanup_apt_metadata
@@ -128,8 +188,9 @@ case "${mode}" in
         # in docker/versions.env (installed in its own layer so Calibre updates do not re-run apt).
         . /tmp/versions.env
         if [ -z "${CALIBRE_VERSION:-}" ]; then
-            run_apt update
-            FORCE_SOURCE_DATE=1 run_apt install -y --no-install-recommends calibre
+            configure_apt
+            apt_do update
+            FORCE_SOURCE_DATE=1 apt_do install -y --no-install-recommends calibre
             cleanup_apt_metadata
             exit 0
         fi
